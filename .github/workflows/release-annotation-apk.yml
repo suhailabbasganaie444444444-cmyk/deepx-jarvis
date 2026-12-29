@@ -1,0 +1,60 @@
+name: Release DeepX Jarvis Annotation APK
+
+on:
+  push:
+    branches:
+      - feature/screen-annotation
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Run unit tests & build sideload release APK
+        run: ./gradlew testSideloadDebugUnitTest assembleSideloadRelease --no-daemon
+
+      - name: Stage APK and checksum
+        run: |
+          cp app/build/outputs/apk/sideload/release/deepx-sideload-release.apk DeepX-Jarvis-v4.6.3-annotation.apk
+          ls -lh DeepX-Jarvis-v4.6.3-annotation.apk
+          sha256sum DeepX-Jarvis-v4.6.3-annotation.apk | tee DeepX-Jarvis-v4.6.3-annotation.apk.sha256
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHA=$(awk '{print $1}' DeepX-Jarvis-v4.6.3-annotation.apk.sha256)
+          TAG="v4.6.3-annotation"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" DeepX-Jarvis-v4.6.3-annotation.apk DeepX-Jarvis-v4.6.3-annotation.apk.sha256 --clobber
+          else
+            gh release create "$TAG" DeepX-Jarvis-v4.6.3-annotation.apk DeepX-Jarvis-v4.6.3-annotation.apk.sha256 \
+              --target "$GITHUB_SHA" \
+              --title "DeepX Jarvis v4.6.3 + System-Wide Screen Annotation" \
+              --notes "Built & verified via GitHub Actions from \`feature/screen-annotation\`.
+
+          - **Package:** \`ai.skydive.agent\` (\`versionCode = 70\`, Android 8.0–16 / API 26–36)
+          - **Flavor:** \`sideload\` (16 KB page-size aligned, signed with debug cert v2)
+          - **SHA-256:** \`$SHA\`
+
+          Uninstall any existing copy signed with a different debug key once before installing this test build."
+          fi

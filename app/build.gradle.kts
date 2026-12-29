@@ -13,8 +13,8 @@ android {
         applicationId = "ai.skydive.agent"
         minSdk = 26
         targetSdk = 36
-        versionCode = 71
-        versionName = "4.6.4"
+        versionCode = 72
+        versionName = "4.6.5"
         base.archivesName.set("deepx")
 
         // Universal 64-bit + 32-bit Android support (arm64-v8a, armeabi-v7a, x86_64, x86)

@@ -75,6 +75,7 @@ class JarvisLiveToolsDispatcher(
     private val onSyncAntiGemReplyDelivered: (reply: String) -> Unit = {}
 ) {
     private val deepResearchEngine by lazy { JarvisDeepResearchEngine(apiKeyProvider) }
+    private val drawingPlanner by lazy { ai.skydive.agent.overlay.annotation.AiDrawingPlanner(apiKeyProvider) }
     private val holoImageEngine by lazy { HoloImageEngine(context.applicationContext, apiKeyProvider) }
     private val holoOverlay by lazy { JarvisHoloOverlayManager(context.applicationContext, holoImageEngine) }
 
@@ -485,19 +486,20 @@ class JarvisLiveToolsDispatcher(
             add(
                 fnDecl(
                     name = "draw_on_screen",
-                    description = "Physically draw ink strokes, shapes, highlights, arrows, circles, or freehand sketches directly on top of the user's Android screen over ANY app. Auto-opens the Screen Annotation overlay in pass-through mode so the user can keep interacting with apps underneath. Coordinates are normalized 0..1000 ([0,0]=top-left, [1000,1000]=bottom-right). ALWAYS call this when asked to draw, sketch, doodle, circle, box, highlight, underline, or point with an arrow—NEVER say you cannot physically draw on screen!",
+                    description = "Physically draw complete sketches, illustrations, diagrams, or annotations directly over ANY Android app. Auto-opens the Screen Drawing Studio in pass-through mode. IMPORTANT: For ANY object/vehicle/animal/building/character/diagram (e.g. 'helicopter', 'sports car', 'house', 'cat', 'human heart', 'solar system'), ALWAYS pass `prompt` so the multi-stage AI planner decomposes ALL required parts, draws them cleanly, verifies completeness, and completes missing components! Use `strokes_json` or `x1/y1/x2/y2` ONLY for simple UI pointers/circles/highlights/arrows.",
                     props = mapOf(
-                        "strokes_json" to prop("STRING", "JSON array of strokes for multi-stroke drawings (star, heart, smiley, house, diagram, circling UI): [{\"tool\":\"pen|highlighter|pencil|eraser|line|arrow|rectangle|circle\",\"color\":\"#38BDF8|red|yellow|green|blue|pink|purple|white|black\",\"brush_dp\":6,\"points\":[[x,y],...]}] with x,y in 0..1000. Shapes take 2 points [[x1,y1],[x2,y2]]."),
-                        "tool" to prop("STRING", "Optional single tool: pen, highlighter, pencil, eraser, line, arrow, rectangle, or circle"),
-                        "color" to prop("STRING", "Optional color hex '#EF4444' or name (cyan, red, yellow, green, blue, orange, purple, pink, white, black)"),
-                        "brush_dp" to prop("NUMBER", "Optional stroke thickness 2..32 (default 6)"),
-                        "x1" to prop("NUMBER", "Optional start X (0..1000) for a single shape/line/arrow"),
-                        "y1" to prop("NUMBER", "Optional start Y (0..1000) for a single shape/line/arrow"),
-                        "x2" to prop("NUMBER", "Optional end X (0..1000) for a single shape/line/arrow"),
-                        "y2" to prop("NUMBER", "Optional end Y (0..1000) for a single shape/line/arrow"),
-                        "cx" to prop("NUMBER", "Optional center X (0..1000) shorthand for a circle"),
-                        "cy" to prop("NUMBER", "Optional center Y (0..1000) shorthand for a circle"),
-                        "r" to prop("NUMBER", "Optional radius (0..500) shorthand for a circle"),
+                        "prompt" to prop("STRING", "Object or diagram to draw completely via multi-stage planner, e.g. 'detailed helicopter facing left', 'red bicycle', 'solar system diagram'"),
+                        "strokes_json" to prop("STRING", "Optional direct strokes for simple UI marks: [{\"tool\":\"fountain_pen|ballpoint_pen|pencil|highlighter|eraser|line|arrow|rectangle|circle|triangle|star\",\"color\":\"#181C23|red|blue|yellow|green|cyan|white\",\"brush_dp\":4.5,\"opacity\":1.0,\"points\":[[x,y],...]}] in 0..1000 coords."),
+                        "tool" to prop("STRING", "Optional single tool: fountain_pen, ballpoint_pen, pencil, highlighter, line, arrow, rectangle, circle, triangle, star"),
+                        "color" to prop("STRING", "Optional hex '#181C23' or color name (black, blue, red, amber, green, purple, cyan, white)"),
+                        "brush_dp" to prop("NUMBER", "Optional stroke thickness 1..36"),
+                        "x1" to prop("NUMBER", "Optional start X (0..1000) for single shape"),
+                        "y1" to prop("NUMBER", "Optional start Y (0..1000) for single shape"),
+                        "x2" to prop("NUMBER", "Optional end X (0..1000) for single shape"),
+                        "y2" to prop("NUMBER", "Optional end Y (0..1000) for single shape"),
+                        "cx" to prop("NUMBER", "Optional center X (0..1000) shorthand for circle"),
+                        "cy" to prop("NUMBER", "Optional center Y (0..1000) shorthand for circle"),
+                        "r" to prop("NUMBER", "Optional radius (0..500) shorthand for circle"),
                         "clear_first" to prop("BOOLEAN", "true to clear previous ink before drawing")
                     )
                 )
@@ -721,29 +723,87 @@ class JarvisLiveToolsDispatcher(
         val output = try {
             when (name) {
                 "draw_on_screen" -> {
-                    val batch = ai.skydive.agent.overlay.annotation.ScreenAnnotationBridge.parseDrawToolArgs(args)
-                    if (batch == null) {
-                        ok = false
-                        errorObj(
-                            "Provide valid coordinates (0..1000) in strokes_json or x1/y1/x2/y2 (or cx/cy/r for a circle).",
-                            "invalid_drawing_args"
-                        )
-                    } else {
-                        val (dispatched, openedNow, err) = ai.skydive.agent.overlay.annotation.ScreenAnnotationBridge.dispatch(
+                    val bridge = ai.skydive.agent.overlay.annotation.ScreenAnnotationBridge
+                    val clearFirst = args["clear_first"]?.jsonPrimitive?.booleanOrNull == true
+                    val drawPrompt = args.str("prompt")
+                    if (drawPrompt.isNotBlank()) {
+                        val colorHint = args.str("color").ifBlank { "#181C23" }
+                        val (startedOk, _, startErr) = bridge.dispatch(
                             context,
-                            batch,
+                            ai.skydive.agent.overlay.annotation.AnnotationCommand.StatusMessage("Planning $drawPrompt…", persistMs = 15_000L),
                             autoStartOverlay = true
                         )
-                        if (!dispatched) {
+                        if (!startedOk) {
                             ok = false
-                            errorObj(err ?: "Could not draw on screen.", "overlay_unavailable")
+                            errorObj(startErr ?: "Allow Display over other apps first.", "overlay_unavailable")
                         } else {
-                            buildJsonObject {
-                                put("ok", true)
-                                put("status", "drawn_on_screen")
-                                put("strokes_added", batch.strokes.size)
-                                put("overlay_started", openedNow)
-                                put("pass_through_hint", "Touches pass through to the app underneath until the user taps DRAW ON.")
+                            val planResult = drawingPlanner.planAndGenerate(
+                                objectPrompt = drawPrompt,
+                                preferredColor = colorHint,
+                                onProgress = { stage ->
+                                    bridge.dispatch(
+                                        context,
+                                        ai.skydive.agent.overlay.annotation.AnnotationCommand.StatusMessage(stage, persistMs = 15_000L),
+                                        autoStartOverlay = false
+                                    )
+                                }
+                            )
+                            if (!planResult.ok || planResult.strokes.isEmpty()) {
+                                bridge.dispatch(
+                                    context,
+                                    ai.skydive.agent.overlay.annotation.AnnotationCommand.StatusMessage(planResult.errorMessage ?: "Drawing failed", persistMs = 3_500L),
+                                    autoStartOverlay = false
+                                )
+                                ok = false
+                                errorObj(planResult.errorMessage ?: "Could not generate complete drawing.", "drawing_plan_failed")
+                            } else {
+                                bridge.dispatch(
+                                    context,
+                                    ai.skydive.agent.overlay.annotation.AnnotationCommand.DrawBatch(
+                                        strokes = planResult.strokes,
+                                        clearFirst = clearFirst,
+                                        animate = true,
+                                        label = planResult.summary
+                                    ),
+                                    autoStartOverlay = true
+                                )
+                                buildJsonObject {
+                                    put("ok", true)
+                                    put("status", if (planResult.missingComponents.isEmpty()) "complete_drawing_rendered" else "partial_drawing_rendered")
+                                    put("strokes_added", planResult.strokes.size)
+                                    put("stages_completed", planResult.stagesCompleted)
+                                    put("planned_parts", planResult.plannedComponents.size)
+                                    put("covered_parts", planResult.coveredComponents.size)
+                                    put("missing_parts", planResult.missingComponents.joinToString(", "))
+                                    put("summary", planResult.summary)
+                                }
+                            }
+                        }
+                    } else {
+                        val batch = bridge.parseDrawToolArgs(args)
+                        if (batch == null) {
+                            ok = false
+                            errorObj(
+                                "Pass `prompt` (for objects/diagrams) or valid 0..1000 coordinates in strokes_json or x1/y1/x2/y2.",
+                                "invalid_drawing_args"
+                            )
+                        } else {
+                            val (dispatched, openedNow, err) = bridge.dispatch(
+                                context,
+                                batch,
+                                autoStartOverlay = true
+                            )
+                            if (!dispatched) {
+                                ok = false
+                                errorObj(err ?: "Could not draw on screen.", "overlay_unavailable")
+                            } else {
+                                buildJsonObject {
+                                    put("ok", true)
+                                    put("status", "drawn_on_screen")
+                                    put("strokes_added", batch.strokes.size)
+                                    put("overlay_started", openedNow)
+                                    put("pass_through_hint", "Touches pass through to the app underneath until the user taps a pen tool.")
+                                }
                             }
                         }
                     }

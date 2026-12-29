@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
@@ -21,145 +22,108 @@ import android.widget.SeekBar
 import android.widget.TextView
 
 /**
- * Styling tokens matching DeepX Jarvis's Midnight Sapphire + Ice Cyan glassmorphism aesthetic.
+ * Goodnotes / Samsung Notes-inspired dark frosted capsule styling tokens.
  */
-internal object AnnotationGlassStyle {
-    val GLASS_TOP = 0xE6141E2B.toInt()
-    val GLASS_BOT = 0xEC0C131D.toInt()
-    val GLASS_BORDER = 0x55BAE6FD
-    val GLASS_INNER_FILL = 0x1FFFFFFF
-    val GLASS_ACTIVE_FILL = 0x3338BDF8
-    val GLASS_ACTIVE_BORDER = 0xCC38BDF8.toInt()
-    val ACCENT_CYAN = 0xFF38BDF8.toInt()
+internal object StudioGlass {
+    val CAPSULE_BG = 0xED171A21.toInt()
+    val SUB_CAPSULE_BG = 0xE61C2029.toInt()
+    val POPOVER_BG = 0xF5191D26.toInt()
+    val HAIRLINE = 0x2EFFFFFF
+    val DIVIDER = 0x24FFFFFF
+    val ACTIVE_BG = 0x3338BDF8
+    val ACTIVE_BORDER = 0xCC38BDF8.toInt()
+    val ACCENT = 0xFF38BDF8.toInt()
     val ACCENT_GREEN = 0xFF34D399.toInt()
+    val ACCENT_AMBER = 0xFFFBBF24.toInt()
     val ACCENT_CORAL = 0xFFFB7185.toInt()
     val TEXT_PRIMARY = 0xFFF1F5F9.toInt()
     val TEXT_MUTED = 0xFF94A3B8.toInt()
 
-    fun panelBackground(dp: (Float) -> Float): GradientDrawable = GradientDrawable(
-        GradientDrawable.Orientation.TOP_BOTTOM,
-        intArrayOf(GLASS_TOP, GLASS_BOT)
-    ).apply {
-        cornerRadius = dp(22f)
-        setStroke(dp(1.1f).toInt().coerceAtLeast(1), GLASS_BORDER)
-    }
-
-    fun chipBackground(active: Boolean, dp: (Float) -> Float, radiusDp: Float = 12f): GradientDrawable =
+    fun capsule(bg: Int, radiusDp: Float, dp: (Float) -> Float): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(radiusDp)
-            setColor(if (active) GLASS_ACTIVE_FILL else GLASS_INNER_FILL)
-            setStroke(
-                dp(if (active) 1.2f else 0.7f).toInt().coerceAtLeast(1),
-                if (active) GLASS_ACTIVE_BORDER else 0x26FFFFFF
-            )
+            setColor(bg)
+            setStroke(dp(0.9f).toInt().coerceAtLeast(1), HAIRLINE)
         }
 
-    fun pillBackground(active: Boolean, activeColor: Int, dp: (Float) -> Float): GradientDrawable =
+    fun activeIconPill(active: Boolean, activeTint: Int = ACCENT, dp: (Float) -> Float, radiusDp: Float = 999f): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(999f)
-            setColor(if (active) (0x38000000 or (activeColor and 0x00FFFFFF)) else GLASS_INNER_FILL)
-            setStroke(
-                dp(1.1f).toInt().coerceAtLeast(1),
-                if (active) activeColor else 0x33FFFFFF
-            )
+            cornerRadius = dp(radiusDp)
+            setColor(if (active) (0x33000000 or (activeTint and 0x00FFFFFF)) else Color.TRANSPARENT)
+            if (active) setStroke(dp(1.1f).toInt().coerceAtLeast(1), (0xB8000000.toInt() or (activeTint and 0x00FFFFFF)))
+        }
+
+    fun chip(active: Boolean, dp: (Float) -> Float, radiusDp: Float = 999f): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp)
+            setColor(if (active) ACTIVE_BG else 0x16FFFFFF)
+            setStroke(dp(if (active) 1.0f else 0.6f).toInt().coerceAtLeast(1), if (active) ACTIVE_BORDER else 0x22FFFFFF)
         }
 }
 
 /**
- * Compact draggable frosted-glass bubble icon (52dp) displaying a crisp vector pen/draw glyph
- * and live active status halo when annotation mode is ON.
+ * Minimal 44dp floating frosted pencil button shown when the toolbar is collapsed.
+ * Keeps drawing functionality live even while collapsed!
  */
 @SuppressLint("ViewConstructor")
-internal class AnnotationBubbleView(context: Context) : View(context) {
+internal class FloatingPencilButton(context: Context) : View(context) {
 
-    var drawModeActive: Boolean = false
-        set(value) {
-            if (field != value) {
-                field = value
-                invalidate()
-            }
-        }
+    var drawModeActive: Boolean = true
+        set(value) { if (field != value) { field = value; invalidate() } }
 
     var hasAnnotations: Boolean = false
-        set(value) {
-            if (field != value) {
-                field = value
-                invalidate()
-            }
-        }
+        set(value) { if (field != value) { field = value; invalidate() } }
+
+    var activeInkColor: Int = StudioGlass.ACCENT
+        set(value) { if (field != value) { field = value; invalidate() } }
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val penPath = Path()
-    private var lastW = 0
-    private var lastH = 0
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        if (w != lastW || h != lastH) {
-            lastW = w
-            lastH = h
-            bgPaint.shader = LinearGradient(
-                0f, 0f, 0f, h.toFloat(),
-                AnnotationGlassStyle.GLASS_TOP,
-                AnnotationGlassStyle.GLASS_BOT,
-                Shader.TileMode.CLAMP
-            )
-        }
-    }
 
     override fun onDraw(canvas: Canvas) {
         val cx = width * 0.5f
         val cy = height * 0.5f
-        val pad = dp(4f)
-        val r = (minOf(width, height) * 0.5f) - pad
+        val r = (minOf(width, height) * 0.5f) - dp(3f)
 
-        if (drawModeActive) {
-            glowPaint.color = 0x5538BDF8
-            glowPaint.strokeWidth = dp(3.5f)
-            canvas.drawCircle(cx, cy, r + dp(1.5f), glowPaint)
-        }
-
+        bgPaint.color = StudioGlass.CAPSULE_BG
         canvas.drawCircle(cx, cy, r, bgPaint)
 
-        // Inner top specular rim sheen
-        rimPaint.color = if (drawModeActive) AnnotationGlassStyle.ACCENT_CYAN else 0x80BAE6FD.toInt()
-        rimPaint.strokeWidth = dp(if (drawModeActive) 1.8f else 1.2f)
+        rimPaint.color = if (drawModeActive) StudioGlass.ACCENT else 0x55FFFFFF
+        rimPaint.strokeWidth = dp(if (drawModeActive) 1.6f else 1.0f)
         canvas.drawCircle(cx, cy, r, rimPaint)
 
-        // Crisp vector diagonal pen + ink swoosh
-        val s = r * 0.44f
-        iconPaint.strokeWidth = dp(2.0f)
-        iconPaint.color = if (drawModeActive) AnnotationGlassStyle.ACCENT_CYAN else AnnotationGlassStyle.TEXT_PRIMARY
+        // Minimal angled pencil glyph
+        val s = r * 0.42f
+        glyphPaint.strokeWidth = dp(1.75f)
+        glyphPaint.color = if (drawModeActive) StudioGlass.TEXT_PRIMARY else StudioGlass.TEXT_MUTED
         penPath.reset()
-        penPath.moveTo(cx - s * 0.65f, cy + s * 0.85f)
-        penPath.lineTo(cx - s * 0.45f, cy + s * 0.25f)
-        penPath.lineTo(cx + s * 0.55f, cy - s * 0.75f)
-        penPath.lineTo(cx + s * 0.90f, cy - s * 0.40f)
-        penPath.lineTo(cx - s * 0.10f, cy + s * 0.60f)
+        penPath.moveTo(cx - s * 0.72f, cy + s * 0.76f)
+        penPath.lineTo(cx - s * 0.52f, cy + s * 0.14f)
+        penPath.lineTo(cx + s * 0.50f, cy - s * 0.86f)
+        penPath.lineTo(cx + s * 0.90f, cy - s * 0.46f)
+        penPath.lineTo(cx - s * 0.12f, cy + s * 0.54f)
         penPath.close()
-        canvas.drawPath(penPath, iconPaint)
+        canvas.drawPath(penPath, glyphPaint)
 
-        // Small ink flourish line
-        iconPaint.strokeWidth = dp(1.8f)
-        canvas.drawLine(cx - s * 0.80f, cy + s * 0.92f, cx + s * 0.55f, cy + s * 0.92f, iconPaint)
-
-        // Live dot indicator (green = draw active, amber = drawings present while paused)
+        // Subtle ink tip color dot
+        dotPaint.color = if (drawModeActive) activeInkColor else StudioGlass.ACCENT_AMBER
         if (drawModeActive || hasAnnotations) {
-            dotPaint.color = if (drawModeActive) AnnotationGlassStyle.ACCENT_GREEN else 0xFFFBBF24.toInt()
-            canvas.drawCircle(cx + r * 0.62f, cy - r * 0.62f, dp(4.2f), dotPaint)
-            rimPaint.color = 0xCC0C131D.toInt()
-            rimPaint.strokeWidth = dp(1.2f)
-            canvas.drawCircle(cx + r * 0.62f, cy - r * 0.62f, dp(4.2f), rimPaint)
+            val dx = cx + r * 0.62f
+            val dy = cy - r * 0.62f
+            canvas.drawCircle(dx, dy, dp(3.6f), dotPaint)
+            rimPaint.color = StudioGlass.CAPSULE_BG
+            rimPaint.strokeWidth = dp(1.1f)
+            canvas.drawCircle(dx, dy, dp(3.6f), rimPaint)
         }
     }
 
@@ -168,34 +132,23 @@ internal class AnnotationBubbleView(context: Context) : View(context) {
 }
 
 /**
- * Custom crisp vector glyph view for each tool & toolbar action (zero emoji rendering differences).
+ * Crisp custom-drawn studio vector icons matching Goodnotes / Samsung Notes minimalist linework.
  */
 @SuppressLint("ViewConstructor")
-internal class VectorGlyphView(
+internal class StudioIconView(
     context: Context,
-    private val glyph: Glyph
+    private val icon: StudioIcon
 ) : View(context) {
 
-    enum class Glyph {
-        PEN, HIGHLIGHTER, PENCIL, ERASER, LINE, ARROW, RECTANGLE, CIRCLE,
-        UNDO, REDO, CLEAR, SHOT, PNG, MINIMIZE, CLOSE
+    enum class StudioIcon {
+        GRIP, UNDO, REDO, HAND, FOUNTAIN, BALLPOINT, PENCIL, HIGHLIGHTER,
+        ERASER, LASSO, SHAPES, MORE, COLLAPSE, SLIDERS,
+        LINE, ARROW, RECT, CIRCLE, TRIANGLE, STAR,
+        SHOT, PNG, EYE, CLEAR, CLOSE, DUP, DELETE, RESET_ZOOM
     }
 
-    var tintColor: Int = AnnotationGlassStyle.TEXT_PRIMARY
-        set(value) {
-            if (field != value) {
-                field = value
-                invalidate()
-            }
-        }
-
-    var activeSelected: Boolean = false
-        set(value) {
-            if (field != value) {
-                field = value
-                invalidate()
-            }
-        }
+    var tintColor: Int = StudioGlass.TEXT_PRIMARY
+        set(value) { if (field != value) { field = value; invalidate() } }
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -205,126 +158,221 @@ internal class VectorGlyphView(
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val path = Path()
     private val rect = RectF()
+    private val dashEffect = DashPathEffect(floatArrayOf(5f, 4f), 0f)
 
     override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat()
-        val h = height.toFloat()
-        val cx = w * 0.5f
-        val cy = h * 0.5f
-        val r = minOf(w, h) * 0.28f
-        val sw = dp(1.8f)
+        val cx = width * 0.5f
+        val cy = height * 0.5f
+        val r = minOf(width, height) * 0.30f
         stroke.color = tintColor
-        stroke.strokeWidth = sw
+        stroke.strokeWidth = dp(1.55f)
+        stroke.pathEffect = null
         fill.color = tintColor
 
-        when (glyph) {
-            Glyph.PEN -> {
-                path.reset()
-                path.moveTo(cx - r * 0.85f, cy + r * 0.85f)
-                path.lineTo(cx - r * 0.65f, cy + r * 0.15f)
-                path.lineTo(cx + r * 0.45f, cy - r * 0.90f)
-                path.lineTo(cx + r * 0.90f, cy - r * 0.45f)
-                path.lineTo(cx - r * 0.15f, cy + r * 0.65f)
-                path.close()
-                canvas.drawPath(path, stroke)
+        when (icon) {
+            StudioIcon.GRIP -> {
+                val dotR = dp(1.25f)
+                for (row in -1..1) {
+                    canvas.drawCircle(cx - dp(2.4f), cy + row * dp(4.0f), dotR, fill)
+                    canvas.drawCircle(cx + dp(2.4f), cy + row * dp(4.0f), dotR, fill)
+                }
             }
-            Glyph.HIGHLIGHTER -> {
+            StudioIcon.UNDO -> {
+                rect.set(cx - r * 0.2f, cy - r * 0.25f, cx + r * 0.85f, cy + r * 0.78f)
+                canvas.drawArc(rect, 270f, 180f, false, stroke)
+                canvas.drawLine(cx + r * 0.32f, cy - r * 0.25f, cx - r * 0.78f, cy - r * 0.25f, stroke)
+                canvas.drawLine(cx - r * 0.78f, cy - r * 0.25f, cx - r * 0.35f, cy - r * 0.68f, stroke)
+                canvas.drawLine(cx - r * 0.78f, cy - r * 0.25f, cx - r * 0.35f, cy + r * 0.18f, stroke)
+            }
+            StudioIcon.REDO -> {
+                rect.set(cx - r * 0.85f, cy - r * 0.25f, cx + r * 0.2f, cy + r * 0.78f)
+                canvas.drawArc(rect, 270f, -180f, false, stroke)
+                canvas.drawLine(cx - r * 0.32f, cy - r * 0.25f, cx + r * 0.78f, cy - r * 0.25f, stroke)
+                canvas.drawLine(cx + r * 0.78f, cy - r * 0.25f, cx + r * 0.35f, cy - r * 0.68f, stroke)
+                canvas.drawLine(cx + r * 0.78f, cy - r * 0.25f, cx + r * 0.35f, cy + r * 0.18f, stroke)
+            }
+            StudioIcon.HAND -> {
+                // Clean open-palm / pointer symbol for Tap-Thru mode
+                canvas.drawLine(cx - r * 0.45f, cy + r * 0.2f, cx - r * 0.45f, cy - r * 0.45f, stroke)
+                canvas.drawLine(cx - r * 0.12f, cy + r * 0.05f, cx - r * 0.12f, cy - r * 0.82f, stroke)
+                canvas.drawLine(cx + r * 0.22f, cy + r * 0.1f, cx + r * 0.22f, cy - r * 0.68f, stroke)
+                canvas.drawLine(cx + r * 0.55f, cy + r * 0.25f, cx + r * 0.55f, cy - r * 0.35f, stroke)
+                rect.set(cx - r * 0.55f, cy + r * 0.05f, cx + r * 0.6f, cy + r * 0.85f)
+                canvas.drawArc(rect, 0f, 180f, false, stroke)
+            }
+            StudioIcon.FOUNTAIN -> {
+                // Iconic split fountain pen nib
                 path.reset()
-                path.moveTo(cx - r * 0.6f, cy + r * 0.35f)
-                path.lineTo(cx + r * 0.35f, cy - r * 0.85f)
-                path.lineTo(cx + r * 0.9f, cy - r * 0.35f)
-                path.lineTo(cx - r * 0.05f, cy + r * 0.85f)
+                path.moveTo(cx, cy - r * 0.92f)
+                path.lineTo(cx + r * 0.62f, cy + r * 0.18f)
+                path.lineTo(cx + r * 0.38f, cy + r * 0.82f)
+                path.lineTo(cx - r * 0.38f, cy + r * 0.82f)
+                path.lineTo(cx - r * 0.62f, cy + r * 0.18f)
                 path.close()
                 canvas.drawPath(path, stroke)
-                stroke.strokeWidth = sw * 1.4f
+                canvas.drawLine(cx, cy - r * 0.90f, cx, cy + r * 0.18f, stroke)
+                canvas.drawCircle(cx, cy + r * 0.22f, dp(1.4f), fill)
+            }
+            StudioIcon.BALLPOINT -> {
+                // Crisp angled ballpoint pen
+                path.reset()
+                path.moveTo(cx - r * 0.80f, cy + r * 0.82f)
+                path.lineTo(cx - r * 0.60f, cy + r * 0.20f)
+                path.lineTo(cx + r * 0.48f, cy - r * 0.88f)
+                path.lineTo(cx + r * 0.88f, cy - r * 0.48f)
+                path.lineTo(cx - r * 0.20f, cy + r * 0.60f)
+                path.close()
+                canvas.drawPath(path, stroke)
+                canvas.drawLine(cx + r * 0.22f, cy - r * 0.62f, cx + r * 0.62f, cy - r * 0.22f, stroke)
+            }
+            StudioIcon.PENCIL -> {
+                // Fine sharpened graphite pencil with tip hatching
+                path.reset()
+                path.moveTo(cx - r * 0.82f, cy + r * 0.82f)
+                path.lineTo(cx - r * 0.56f, cy + r * 0.14f)
+                path.lineTo(cx + r * 0.44f, cy - r * 0.86f)
+                path.lineTo(cx + r * 0.86f, cy - r * 0.44f)
+                path.lineTo(cx - r * 0.14f, cy + r * 0.56f)
+                path.close()
+                canvas.drawPath(path, stroke)
+                canvas.drawLine(cx - r * 0.56f, cy + r * 0.14f, cx - r * 0.14f, cy + r * 0.56f, stroke)
+                canvas.drawLine(cx - r * 0.68f, cy + r * 0.48f, cx - r * 0.48f, cy + r * 0.68f, stroke)
+            }
+            StudioIcon.HIGHLIGHTER -> {
+                // Chisel-tip marker + translucent highlight bar
+                path.reset()
+                path.moveTo(cx - r * 0.56f, cy + r * 0.34f)
+                path.lineTo(cx + r * 0.36f, cy - r * 0.82f)
+                path.lineTo(cx + r * 0.88f, cy - r * 0.30f)
+                path.lineTo(cx - r * 0.04f, cy + r * 0.80f)
+                path.close()
+                canvas.drawPath(path, stroke)
+                stroke.strokeWidth = dp(2.8f)
                 stroke.color = AnnotationPalette.applyAlpha(tintColor, 0.45f)
-                canvas.drawLine(cx - r * 0.95f, cy + r * 0.92f, cx + r * 0.7f, cy + r * 0.92f, stroke)
+                canvas.drawLine(cx - r * 0.88f, cy + r * 0.88f, cx + r * 0.72f, cy + r * 0.88f, stroke)
             }
-            Glyph.PENCIL -> {
-                canvas.drawLine(cx - r * 0.75f, cy + r * 0.75f, cx + r * 0.65f, cy - r * 0.65f, stroke)
-                canvas.drawCircle(cx + r * 0.75f, cy - r * 0.75f, dp(1.5f), fill)
-                stroke.strokeWidth = dp(1.2f)
-                canvas.drawLine(cx - r * 0.85f, cy + r * 0.9f, cx - r * 0.45f, cy + r * 0.8f, stroke)
-                canvas.drawLine(cx - r * 0.85f, cy + r * 0.9f, cx - r * 0.75f, cy + r * 0.5f, stroke)
-            }
-            Glyph.ERASER -> {
+            StudioIcon.ERASER -> {
                 path.reset()
-                path.moveTo(cx - r * 0.75f, cy + r * 0.1f)
-                path.lineTo(cx + r * 0.15f, cy - r * 0.8f)
-                path.lineTo(cx + r * 0.9f, cy - r * 0.05f)
-                path.lineTo(cx + r * 0.1f, cy + r * 0.75f)
-                path.lineTo(cx - r * 0.45f, cy + r * 0.75f)
+                path.moveTo(cx - r * 0.76f, cy + r * 0.16f)
+                path.lineTo(cx + r * 0.18f, cy - r * 0.78f)
+                path.lineTo(cx + r * 0.88f, cy - r * 0.08f)
+                path.lineTo(cx + r * 0.06f, cy + r * 0.74f)
+                path.lineTo(cx - r * 0.48f, cy + r * 0.74f)
                 path.close()
                 canvas.drawPath(path, stroke)
-                canvas.drawLine(cx - r * 0.5f, cy + r * 0.75f, cx + r * 0.85f, cy + r * 0.75f, stroke)
+                canvas.drawLine(cx - r * 0.25f, cy - r * 0.30f, cx + r * 0.44f, cy + r * 0.38f, stroke)
             }
-            Glyph.LINE -> {
-                canvas.drawLine(cx - r * 0.85f, cy + r * 0.8f, cx + r * 0.85f, cy - r * 0.8f, stroke)
+            StudioIcon.LASSO -> {
+                stroke.pathEffect = dashEffect
+                rect.set(cx - r * 0.82f, cy - r * 0.68f, cx + r * 0.82f, cy + r * 0.48f)
+                canvas.drawOval(rect, stroke)
+                stroke.pathEffect = null
+                canvas.drawCircle(cx - r * 0.30f, cy + r * 0.56f, dp(2.2f), stroke)
+                canvas.drawLine(cx - r * 0.30f, cy + r * 0.76f, cx - r * 0.30f, cy + r * 0.94f, stroke)
             }
-            Glyph.ARROW -> {
-                val sx = cx - r * 0.85f
-                val sy = cy + r * 0.75f
-                val ex = cx + r * 0.85f
-                val ey = cy - r * 0.75f
+            StudioIcon.SHAPES -> {
+                rect.set(cx - r * 0.80f, cy - r * 0.76f, cx + r * 0.10f, cy + r * 0.14f)
+                canvas.drawRect(rect, stroke)
+                canvas.drawCircle(cx + r * 0.26f, cy + r * 0.26f, r * 0.52f, stroke)
+            }
+            StudioIcon.MORE -> {
+                val dot = dp(1.8f)
+                canvas.drawCircle(cx - dp(5.5f), cy, dot, fill)
+                canvas.drawCircle(cx, cy, dot, fill)
+                canvas.drawCircle(cx + dp(5.5f), cy, dot, fill)
+            }
+            StudioIcon.COLLAPSE -> {
+                canvas.drawLine(cx - r * 0.58f, cy + r * 0.22f, cx, cy - r * 0.32f, stroke)
+                canvas.drawLine(cx, cy - r * 0.32f, cx + r * 0.58f, cy + r * 0.22f, stroke)
+            }
+            StudioIcon.SLIDERS -> {
+                val rows = floatArrayOf(-0.48f, 0f, 0.48f)
+                val knobs = floatArrayOf(-0.25f, 0.35f, -0.10f)
+                rows.forEachIndexed { idx, ry ->
+                    val y = cy + r * ry
+                    canvas.drawLine(cx - r * 0.82f, y, cx + r * 0.82f, y, stroke)
+                    canvas.drawCircle(cx + r * knobs[idx], y, dp(2.1f), fill)
+                }
+            }
+            StudioIcon.LINE -> canvas.drawLine(cx - r * 0.78f, cy + r * 0.72f, cx + r * 0.78f, cy - r * 0.72f, stroke)
+            StudioIcon.ARROW -> {
+                val sx = cx - r * 0.78f; val sy = cy + r * 0.70f
+                val ex = cx + r * 0.78f; val ey = cy - r * 0.70f
                 canvas.drawLine(sx, sy, ex, ey, stroke)
-                val head = AnnotationGeometry.computeArrowHead(sx, sy, ex, ey, dp(1.8f))
+                val head = AnnotationGeometry.computeArrowHead(sx, sy, ex, ey, dp(1.6f))
                 if (head != null) {
                     canvas.drawLine(ex, ey, head.leftX, head.leftY, stroke)
                     canvas.drawLine(ex, ey, head.rightX, head.rightY, stroke)
                 }
             }
-            Glyph.RECTANGLE -> {
-                rect.set(cx - r * 0.85f, cy - r * 0.65f, cx + r * 0.85f, cy + r * 0.65f)
-                canvas.drawRoundRect(rect, dp(2.5f), dp(2.5f), stroke)
+            StudioIcon.RECT -> {
+                rect.set(cx - r * 0.78f, cy - r * 0.58f, cx + r * 0.78f, cy + r * 0.58f)
+                canvas.drawRoundRect(rect, dp(2f), dp(2f), stroke)
             }
-            Glyph.CIRCLE -> {
-                rect.set(cx - r * 0.8f, cy - r * 0.8f, cx + r * 0.8f, cy + r * 0.8f)
+            StudioIcon.CIRCLE -> {
+                rect.set(cx - r * 0.72f, cy - r * 0.72f, cx + r * 0.72f, cy + r * 0.72f)
                 canvas.drawOval(rect, stroke)
             }
-            Glyph.UNDO -> {
-                rect.set(cx - r * 0.35f, cy - r * 0.3f, cx + r * 0.85f, cy + r * 0.8f)
-                canvas.drawArc(rect, 270f, 180f, false, stroke)
-                canvas.drawLine(cx + r * 0.25f, cy - r * 0.3f, cx - r * 0.75f, cy - r * 0.3f, stroke)
-                canvas.drawLine(cx - r * 0.75f, cy - r * 0.3f, cx - r * 0.3f, cy - r * 0.75f, stroke)
-                canvas.drawLine(cx - r * 0.75f, cy - r * 0.3f, cx - r * 0.3f, cy + r * 0.15f, stroke)
-            }
-            Glyph.REDO -> {
-                rect.set(cx - r * 0.85f, cy - r * 0.3f, cx + r * 0.35f, cy + r * 0.8f)
-                canvas.drawArc(rect, 270f, -180f, false, stroke)
-                canvas.drawLine(cx - r * 0.25f, cy - r * 0.3f, cx + r * 0.75f, cy - r * 0.3f, stroke)
-                canvas.drawLine(cx + r * 0.75f, cy - r * 0.3f, cx + r * 0.3f, cy - r * 0.75f, stroke)
-                canvas.drawLine(cx + r * 0.75f, cy - r * 0.3f, cx + r * 0.3f, cy + r * 0.15f, stroke)
-            }
-            Glyph.CLEAR -> {
-                canvas.drawLine(cx - r * 0.75f, cy - r * 0.45f, cx + r * 0.75f, cy - r * 0.45f, stroke)
-                canvas.drawLine(cx - r * 0.3f, cy - r * 0.75f, cx + r * 0.3f, cy - r * 0.75f, stroke)
+            StudioIcon.TRIANGLE -> {
                 path.reset()
-                path.moveTo(cx - r * 0.55f, cy - r * 0.45f)
-                path.lineTo(cx - r * 0.42f, cy + r * 0.82f)
-                path.lineTo(cx + r * 0.42f, cy + r * 0.82f)
-                path.lineTo(cx + r * 0.55f, cy - r * 0.45f)
+                path.moveTo(cx, cy - r * 0.74f)
+                path.lineTo(cx + r * 0.80f, cy + r * 0.64f)
+                path.lineTo(cx - r * 0.80f, cy + r * 0.64f)
+                path.close()
                 canvas.drawPath(path, stroke)
             }
-            Glyph.SHOT -> {
-                rect.set(cx - r * 0.85f, cy - r * 0.55f, cx + r * 0.85f, cy + r * 0.7f)
-                canvas.drawRoundRect(rect, dp(2.5f), dp(2.5f), stroke)
-                canvas.drawCircle(cx, cy + r * 0.08f, r * 0.32f, stroke)
-                canvas.drawLine(cx - r * 0.3f, cy - r * 0.55f, cx - r * 0.15f, cy - r * 0.82f, stroke)
-                canvas.drawLine(cx + r * 0.3f, cy - r * 0.55f, cx + r * 0.15f, cy - r * 0.82f, stroke)
-                canvas.drawLine(cx - r * 0.15f, cy - r * 0.82f, cx + r * 0.15f, cy - r * 0.82f, stroke)
+            StudioIcon.STAR -> {
+                val verts = AnnotationGeometry.computeStarPoints(
+                    AnnotationGeometry.Bounds(cx - r * 0.82f, cy - r * 0.82f, cx + r * 0.82f, cy + r * 0.82f)
+                )
+                path.reset()
+                path.moveTo(verts[0].first, verts[0].second)
+                for (i in 1 until verts.size) path.lineTo(verts[i].first, verts[i].second)
+                path.close()
+                canvas.drawPath(path, stroke)
             }
-            Glyph.PNG -> {
-                canvas.drawLine(cx, cy - r * 0.8f, cx, cy + r * 0.3f, stroke)
-                canvas.drawLine(cx, cy + r * 0.3f, cx - r * 0.45f, cy - r * 0.15f, stroke)
-                canvas.drawLine(cx, cy + r * 0.3f, cx + r * 0.45f, cy - r * 0.15f, stroke)
-                canvas.drawLine(cx - r * 0.8f, cy + r * 0.8f, cx + r * 0.8f, cy + r * 0.8f, stroke)
+            StudioIcon.SHOT -> {
+                rect.set(cx - r * 0.82f, cy - r * 0.52f, cx + r * 0.82f, cy + r * 0.68f)
+                canvas.drawRoundRect(rect, dp(2.4f), dp(2.4f), stroke)
+                canvas.drawCircle(cx, cy + r * 0.08f, r * 0.30f, stroke)
+                canvas.drawLine(cx - r * 0.25f, cy - r * 0.52f, cx - r * 0.14f, cy - r * 0.78f, stroke)
+                canvas.drawLine(cx + r * 0.25f, cy - r * 0.52f, cx + r * 0.14f, cy - r * 0.78f, stroke)
+                canvas.drawLine(cx - r * 0.14f, cy - r * 0.78f, cx + r * 0.14f, cy - r * 0.78f, stroke)
             }
-            Glyph.MINIMIZE -> {
-                canvas.drawLine(cx - r * 0.7f, cy + r * 0.1f, cx + r * 0.7f, cy + r * 0.1f, stroke)
+            StudioIcon.PNG -> {
+                canvas.drawLine(cx, cy - r * 0.78f, cx, cy + r * 0.28f, stroke)
+                canvas.drawLine(cx, cy + r * 0.28f, cx - r * 0.42f, cy - r * 0.14f, stroke)
+                canvas.drawLine(cx, cy + r * 0.28f, cx + r * 0.42f, cy - r * 0.14f, stroke)
+                canvas.drawLine(cx - r * 0.78f, cy + r * 0.78f, cx + r * 0.78f, cy + r * 0.78f, stroke)
             }
-            Glyph.CLOSE -> {
-                canvas.drawLine(cx - r * 0.65f, cy - r * 0.65f, cx + r * 0.65f, cy + r * 0.65f, stroke)
-                canvas.drawLine(cx + r * 0.65f, cy - r * 0.65f, cx - r * 0.65f, cy + r * 0.65f, stroke)
+            StudioIcon.EYE -> {
+                rect.set(cx - r * 0.85f, cy - r * 0.52f, cx + r * 0.85f, cy + r * 0.52f)
+                canvas.drawOval(rect, stroke)
+                canvas.drawCircle(cx, cy, r * 0.24f, fill)
+            }
+            StudioIcon.CLEAR, StudioIcon.DELETE -> {
+                canvas.drawLine(cx - r * 0.72f, cy - r * 0.44f, cx + r * 0.72f, cy - r * 0.44f, stroke)
+                canvas.drawLine(cx - r * 0.28f, cy - r * 0.72f, cx + r * 0.28f, cy - r * 0.72f, stroke)
+                path.reset()
+                path.moveTo(cx - r * 0.52f, cy - r * 0.44f)
+                path.lineTo(cx - r * 0.40f, cy + r * 0.78f)
+                path.lineTo(cx + r * 0.40f, cy + r * 0.78f)
+                path.lineTo(cx + r * 0.52f, cy - r * 0.44f)
+                canvas.drawPath(path, stroke)
+            }
+            StudioIcon.DUP -> {
+                rect.set(cx - r * 0.72f, cy - r * 0.72f, cx + r * 0.28f, cy + r * 0.28f)
+                canvas.drawRoundRect(rect, dp(2f), dp(2f), stroke)
+                rect.set(cx - r * 0.28f, cy - r * 0.28f, cx + r * 0.72f, cy + r * 0.72f)
+                canvas.drawRoundRect(rect, dp(2f), dp(2f), stroke)
+            }
+            StudioIcon.RESET_ZOOM -> {
+                canvas.drawCircle(cx - r * 0.12f, cy - r * 0.12f, r * 0.56f, stroke)
+                canvas.drawLine(cx + r * 0.28f, cy + r * 0.28f, cx + r * 0.78f, cy + r * 0.78f, stroke)
+            }
+            StudioIcon.CLOSE -> {
+                canvas.drawLine(cx - r * 0.60f, cy - r * 0.60f, cx + r * 0.60f, cy + r * 0.60f, stroke)
+                canvas.drawLine(cx + r * 0.60f, cy - r * 0.60f, cx - r * 0.60f, cy + r * 0.60f, stroke)
             }
         }
     }
@@ -334,23 +382,17 @@ internal class VectorGlyphView(
 }
 
 /**
- * Circular color swatch with selection ring and subtle border so white/black swatches stay visible.
+ * Circular color dot with crisp active ring & rainbow wheel icon for custom colors.
  */
 @SuppressLint("ViewConstructor")
-internal class ColorSwatchView(
+internal class StudioSwatchView(
     context: Context,
-    var swatchColor: Int
+    var swatchColor: Int,
+    var isPickerButton: Boolean = false
 ) : View(context) {
 
     var swatchSelected: Boolean = false
-        set(value) {
-            if (field != value) {
-                field = value
-                invalidate()
-            }
-        }
-
-    var isPickerButton: Boolean = false
+        set(value) { if (field != value) { field = value; invalidate() } }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -359,35 +401,28 @@ internal class ColorSwatchView(
     override fun onDraw(canvas: Canvas) {
         val cx = width * 0.5f
         val cy = height * 0.5f
-        val outerR = minOf(width, height) * 0.46f
-
+        val outerR = minOf(width, height) * 0.45f
         if (swatchSelected) {
-            ring.color = AnnotationGlassStyle.ACCENT_CYAN
-            ring.strokeWidth = dp(2.0f)
+            ring.color = StudioGlass.ACCENT
+            ring.strokeWidth = dp(1.7f)
             canvas.drawCircle(cx, cy, outerR, ring)
         }
-
-        val innerR = outerR - dp(3.5f)
+        val innerR = outerR - dp(3.0f)
         if (isPickerButton) {
-            // Subtle rainbow wheel ring indicating custom HSV picker
             val segs = 12
-            ring.strokeWidth = dp(3.2f)
+            ring.strokeWidth = dp(2.6f)
             oval.set(cx - innerR, cy - innerR, cx + innerR, cy + innerR)
             for (i in 0 until segs) {
                 ring.color = AnnotationPalette.hsvToArgb(i * (360f / segs), 0.9f, 1.0f)
                 canvas.drawArc(oval, i * (360f / segs), 360f / segs + 1f, false, ring)
             }
             fill.color = swatchColor
-            canvas.drawCircle(cx, cy, innerR - dp(3.2f), fill)
-            ring.color = AnnotationGlassStyle.TEXT_PRIMARY
-            ring.strokeWidth = dp(1.5f)
-            canvas.drawLine(cx - dp(3.5f), cy, cx + dp(3.5f), cy, ring)
-            canvas.drawLine(cx, cy - dp(3.5f), cx, cy + dp(3.5f), ring)
+            canvas.drawCircle(cx, cy, (innerR - dp(2.8f)).coerceAtLeast(1f), fill)
         } else {
             fill.color = swatchColor
             canvas.drawCircle(cx, cy, innerR, fill)
             ring.color = 0x55FFFFFF
-            ring.strokeWidth = dp(1.0f)
+            ring.strokeWidth = dp(0.9f)
             canvas.drawCircle(cx, cy, innerR, ring)
         }
     }
@@ -397,49 +432,82 @@ internal class ColorSwatchView(
 }
 
 /**
- * Live circular brush-size preview dot reflecting the exact active tool width & color.
+ * Live S-curve stroke preview showing actual thickness, color, and opacity.
  */
 @SuppressLint("ViewConstructor")
-internal class BrushPreviewView(context: Context) : View(context) {
-    var previewColor: Int = AnnotationGlassStyle.ACCENT_CYAN
+internal class StrokeWavePreviewView(context: Context) : View(context) {
+    var previewColor: Int = StudioGlass.ACCENT
         set(value) { field = value; invalidate() }
-    var previewRadiusPx: Float = 8f
+    var previewWidthPx: Float = 6f
+        set(value) { field = value; invalidate() }
+    var previewOpacity: Float = 1f
         set(value) { field = value; invalidate() }
 
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = 0x55FFFFFF
-        strokeWidth = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1f, resources.displayMetrics)
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
     }
+    private val wavePath = Path()
 
     override fun onDraw(canvas: Canvas) {
-        val cx = width * 0.5f
-        val cy = height * 0.5f
-        val maxR = minOf(width, height) * 0.44f
-        val drawR = previewRadiusPx.coerceIn(2f, maxR)
-        fill.color = previewColor
-        canvas.drawCircle(cx, cy, drawR, fill)
-        canvas.drawCircle(cx, cy, drawR, rim)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val pad = dp(6f)
+        wavePath.reset()
+        wavePath.moveTo(pad, h * 0.65f)
+        wavePath.cubicTo(w * 0.30f, h * 0.12f, w * 0.70f, h * 0.90f, w - pad, h * 0.32f)
+        wavePaint.color = AnnotationPalette.applyAlpha(previewColor, previewOpacity)
+        wavePaint.strokeWidth = previewWidthPx.coerceIn(dp(1.2f), dp(16f))
+        canvas.drawPath(wavePath, wavePaint)
     }
+
+    private fun dp(v: Float): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
 }
 
 /**
- * Smooth hardware-friendly gradient slider used inside the embedded HSV + Alpha custom color picker.
+ * Horizontal thickness dash button (inspired by Samsung Notes' sleek 3-line preset pills).
+ */
+@SuppressLint("ViewConstructor")
+internal class ThicknessDashView(
+    context: Context,
+    private val thicknessFraction: Float
+) : View(context) {
+    var dashSelected: Boolean = false
+        set(value) { if (field != value) { field = value; invalidate() } }
+    var lineColor: Int = StudioGlass.TEXT_PRIMARY
+        set(value) { if (field != value) { field = value; invalidate() } }
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    override fun onDraw(canvas: Canvas) {
+        val cy = height * 0.5f
+        val pad = dp(6f)
+        paint.strokeWidth = dp(1.5f + thicknessFraction * 4.5f)
+        paint.color = if (dashSelected) StudioGlass.ACCENT else AnnotationPalette.applyAlpha(lineColor, 0.8f)
+        canvas.drawLine(pad, cy, width - pad, cy, paint)
+    }
+    private fun dp(v: Float): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
+}
+
+/**
+ * Smooth hardware-friendly gradient slider used in the embedded HSV + Opacity custom color picker.
  */
 @SuppressLint("ViewConstructor")
 internal class ColorGradientSlider(
     context: Context,
     private val onFractionChanged: (Float) -> Unit
 ) : View(context) {
-
     var fraction: Float = 0f
-        set(value) {
-            field = value.coerceIn(0f, 1f)
-            invalidate()
-        }
+        set(value) { field = value.coerceIn(0f, 1f); invalidate() }
 
-    private var colors: IntArray = intArrayOf(Color.RED, Color.YELLOW, Color.GREEN, Color.CYAN, Color.BLUE, Color.MAGENTA, Color.RED)
+    private var colors: IntArray = intArrayOf(
+        Color.RED, Color.YELLOW, Color.GREEN, Color.CYAN, Color.BLUE, Color.MAGENTA, Color.RED
+    )
     private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val barRect = RectF()
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -500,18 +568,18 @@ internal class ColorGradientSlider(
     override fun onDraw(canvas: Canvas) {
         if (width != lastW) rebuildShader(width)
         val pad = dp(8f)
-        val barH = dp(10f)
+        val barH = dp(9f)
         val top = (height - barH) * 0.5f
         barRect.set(pad, top, width - pad, top + barH)
         canvas.drawRoundRect(barRect, barH * 0.5f, barH * 0.5f, barPaint)
-        borderPaint.strokeWidth = dp(0.8f)
+        borderPaint.strokeWidth = dp(0.7f)
         canvas.drawRoundRect(barRect, barH * 0.5f, barH * 0.5f, borderPaint)
 
         val thumbX = pad + (width - pad * 2f) * fraction
         val thumbY = height * 0.5f
-        val thumbR = dp(7.5f)
+        val thumbR = dp(6.8f)
         canvas.drawCircle(thumbX, thumbY, thumbR, thumbFill)
-        thumbRim.strokeWidth = dp(1.6f)
+        thumbRim.strokeWidth = dp(1.4f)
         canvas.drawCircle(thumbX, thumbY, thumbR, thumbRim)
     }
 
@@ -520,360 +588,532 @@ internal class ColorGradientSlider(
 }
 
 /**
- * Expandable Glassmorphism Floating Control Panel hosting all 8 tools, undo/redo/clear,
- * save screenshot / transparent PNG export, color swatches, embedded HSV+Alpha custom color picker,
- * brush-size slider + presets, Draw/Pass-Through toggle, Minimize, and Close.
+ * Redesigned Goodnotes / Samsung Notes double-deck floating capsule toolbar:
+ * - Deck 1: Grip | Undo | Redo | Tap-Thru | Fountain | Ballpoint | Pencil | Highlighter | Eraser | Lasso | Shapes | More | Collapse
+ * - Deck 2: Context-sensitive capsule (thickness dashes + color swatches + HSV + sliders; OR Eraser Pixel/Stroke;
+ *   OR Lasso Select/Dup/Recolor/Delete; OR Shape picker row)
+ * - Clean popovers for Custom Colors (HSV + Opacity), Brush Sliders (Thickness, Opacity, Palm Rejection), and More/Export.
  */
 @SuppressLint("ViewConstructor")
-internal class AnnotationToolbarPanel(
+internal class StudioToolbarView(
     context: Context,
     private val callbacks: Callbacks
 ) : LinearLayout(context) {
 
     interface Callbacks {
-        fun onToggleDrawMode()
         fun onSelectTool(tool: AnnotationTool)
+        fun onToggleDrawMode()
         fun onSelectColor(colorArgb: Int)
         fun onBrushSizeChanged(dpSize: Float)
+        fun onOpacityChanged(opacity: Float)
+        fun onEraserModeChanged(mode: EraserMode)
+        fun onPalmRejectionChanged(mode: PalmRejectionMode)
         fun onUndo()
         fun onRedo()
         fun onClearAll()
+        fun onSelectAll()
+        fun onDuplicateSelection()
+        fun onDeleteSelection()
+        fun onRecolorSelection(colorArgb: Int)
+        fun onToggleHideInk()
+        fun onResetZoom()
         fun onSaveAnnotatedScreenshot()
         fun onExportTransparentPng()
-        fun onMinimize()
+        fun onCollapseToPencil()
         fun onClose()
     }
 
-    private val toolButtons = LinkedHashMap<AnnotationTool, View>()
-    private val toolGlyphs = LinkedHashMap<AnnotationTool, VectorGlyphView>()
-    private val swatchViews = ArrayList<ColorSwatchView>()
-    private val customPickerContainer: LinearLayout
-    private val pickerButton: ColorSwatchView
-    private val drawToggleBtn: TextView
-    private val undoBtn: VectorGlyphView
-    private val redoBtn: VectorGlyphView
-    private val clearBtn: VectorGlyphView
-    private val brushPreview: BrushPreviewView
-    private val brushSizeLabel: TextView
-    private val brushSeekBar: SeekBar
+    private enum class Popover { NONE, COLOR, BRUSH, MORE }
+
+    val dragGripView: View
+
+    private val undoIcon: StudioIconView
+    private val redoIcon: StudioIconView
+    private val handBtn: LinearLayout
+    private val handIcon: StudioIconView
+    private val moreBtn: LinearLayout
+    private val mainToolBtns = LinkedHashMap<AnnotationTool, LinearLayout>()
+    private val mainToolIcons = LinkedHashMap<AnnotationTool, StudioIconView>()
+    private val shapesBtn: LinearLayout
+    private val shapesIcon: StudioIconView
+
+    private val subCapsule: LinearLayout
+    private val inkRow: LinearLayout
+    private val eraserRow: LinearLayout
+    private val lassoRow: LinearLayout
+    private val shapeStripRow: LinearLayout
+    private val subWavePreview: StrokeWavePreviewView
+    private val thicknessBtns = ArrayList<Pair<LinearLayout, ThicknessDashView>>()
+    private val quickSwatchesContainer: LinearLayout
+    private val quickSwatches = ArrayList<StudioSwatchView>()
+    private val customPickerBtn: StudioSwatchView
+    private val slidersBtn: LinearLayout
+
+    private val eraserPixelBtn: TextView
+    private val eraserStrokeBtn: TextView
+    private val eraserSizeBtns = ArrayList<Pair<LinearLayout, ThicknessDashView>>()
+
+    private val lassoInfoLabel: TextView
+    private val lassoSelectAllBtn: TextView
+    private val lassoDupBtn: LinearLayout
+    private val lassoDelBtn: LinearLayout
+    private val lassoColorRow: LinearLayout
+
+    private val shapeButtons = LinkedHashMap<AnnotationTool, LinearLayout>()
+    private val shapeIcons = LinkedHashMap<AnnotationTool, StudioIconView>()
+
+    // Popovers
+    private val popoverContainer: LinearLayout
+    private val colorPopover: LinearLayout
+    private val brushPopover: LinearLayout
+    private val morePopover: LinearLayout
     private val hexLabel: TextView
     private val hueSlider: ColorGradientSlider
     private val satSlider: ColorGradientSlider
     private val valSlider: ColorGradientSlider
-    private val alphaSlider: ColorGradientSlider
-    private val toastLabel: TextView
+    private val opacityColorSlider: ColorGradientSlider
+    private val brushWavePreview: StrokeWavePreviewView
+    private val brushSeekBar: SeekBar
+    private val brushSizeLabel: TextView
+    private val opacitySeekBar: SeekBar
+    private val opacityLabel: TextView
+    private val palmButtons = LinkedHashMap<PalmRejectionMode, TextView>()
+    private val peekLabel: TextView
+    private val zoomResetPill: TextView
 
-    private var hsv = FloatArray(3)
-    private var alphaChannel = 255
+    private val statusPill: TextView
+
+    private var activePopover = Popover.NONE
+    private var hsv = floatArrayOf(210f, 0.8f, 0.9f)
+    private var currentOpacity = 1.0f
+    private var currentColor = AnnotationPalette.PRESET_COLORS[1]
+    private var currentTool = AnnotationTool.BALLPOINT_PEN
+    private var currentBrushDp = 3.5f
     private var lastEmittedColorArgb: Int? = null
-    private var currentTool = AnnotationTool.PEN
-    private var currentColor = AnnotationPalette.PRESET_COLORS[0]
-    private var currentBrushDp = AnnotationPalette.DEFAULT_BRUSH_DP
-    private var pickerVisible = false
+    private var lastShapeTool = AnnotationTool.ARROW
+    private var currentPaletteIsHighlighter = false
 
     init {
         orientation = VERTICAL
-        background = AnnotationGlassStyle.panelBackground(::dp)
-        elevation = dp(12f)
-        setPadding(dp(12f).toInt(), dp(10f).toInt(), dp(12f).toInt(), dp(10f).toInt())
+        gravity = Gravity.CENTER_HORIZONTAL
+        clipChildren = false
+        clipToPadding = false
 
-        val initialHsv = AnnotationPalette.argbToHsv(currentColor)
-        hsv = initialHsv
-
-        // 1. Header: Title + Draw/Pass-Through Toggle + Minimize + Close
-        val header = LinearLayout(context).apply {
+        // --- DECK 1: Primary Slim Floating Capsule ---
+        val deck1Scroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            background = StudioGlass.capsule(StudioGlass.CAPSULE_BG, 24f, ::dp)
+            elevation = dp(10f)
+            setPadding(dp(8f).toInt(), dp(5f).toInt(), dp(8f).toInt(), dp(5f).toInt())
+        }
+        val deck1 = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
-        val title = TextView(context).apply {
-            text = "DeepX Draw"
-            setTextColor(AnnotationGlassStyle.TEXT_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+
+        dragGripView = wrapIcon(StudioIconView(context, StudioIconView.StudioIcon.GRIP).apply {
+            tintColor = StudioGlass.TEXT_MUTED
+        }, "Drag toolbar", widthDp = 24f, heightDp = 32f)
+        deck1.addView(dragGripView)
+
+        undoIcon = StudioIconView(context, StudioIconView.StudioIcon.UNDO)
+        redoIcon = StudioIconView(context, StudioIconView.StudioIcon.REDO)
+        deck1.addView(wrapClickableIcon(undoIcon, "Undo") { callbacks.onUndo() })
+        deck1.addView(wrapClickableIcon(redoIcon, "Redo") { callbacks.onRedo() })
+        deck1.addView(makeVertDivider())
+
+        handIcon = StudioIconView(context, StudioIconView.StudioIcon.HAND)
+        handBtn = wrapClickableIcon(handIcon, "Tap-through mode") { callbacks.onToggleDrawMode() }
+        deck1.addView(handBtn)
+
+        val primaryTools = listOf(
+            AnnotationTool.FOUNTAIN_PEN to StudioIconView.StudioIcon.FOUNTAIN,
+            AnnotationTool.BALLPOINT_PEN to StudioIconView.StudioIcon.BALLPOINT,
+            AnnotationTool.PENCIL to StudioIconView.StudioIcon.PENCIL,
+            AnnotationTool.HIGHLIGHTER to StudioIconView.StudioIcon.HIGHLIGHTER,
+            AnnotationTool.ERASER to StudioIconView.StudioIcon.ERASER,
+            AnnotationTool.LASSO to StudioIconView.StudioIcon.LASSO
+        )
+        for ((tool, icon) in primaryTools) {
+            val iv = StudioIconView(context, icon)
+            val btn = wrapClickableIcon(iv, tool.displayName) {
+                activePopover = Popover.NONE
+                syncPopovers()
+                callbacks.onSelectTool(tool)
+            }
+            mainToolBtns[tool] = btn
+            mainToolIcons[tool] = iv
+            deck1.addView(btn)
         }
-        drawToggleBtn = TextView(context).apply {
-            text = "DRAW ON"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            gravity = Gravity.CENTER
+
+        shapesIcon = StudioIconView(context, StudioIconView.StudioIcon.SHAPES)
+        shapesBtn = wrapClickableIcon(shapesIcon, "Shapes") {
+            activePopover = Popover.NONE
+            syncPopovers()
+            callbacks.onSelectTool(lastShapeTool)
+        }
+        deck1.addView(shapesBtn)
+
+        deck1.addView(makeVertDivider())
+        moreBtn = wrapClickableIcon(StudioIconView(context, StudioIconView.StudioIcon.MORE), "More & export") {
+            togglePopover(Popover.MORE)
+        }
+        deck1.addView(moreBtn)
+        deck1.addView(wrapClickableIcon(StudioIconView(context, StudioIconView.StudioIcon.COLLAPSE), "Minimize to pencil") {
+            activePopover = Popover.NONE
+            syncPopovers()
+            callbacks.onCollapseToPencil()
+        })
+
+        deck1Scroll.addView(deck1)
+        addView(deck1Scroll, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+
+        // --- DECK 2: Compact Contextual Sub-Capsule ---
+        subCapsule = LinearLayout(context).apply {
+            orientation = VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = StudioGlass.capsule(StudioGlass.SUB_CAPSULE_BG, 20f, ::dp)
+            elevation = dp(8f)
             setPadding(dp(10f).toInt(), dp(5f).toInt(), dp(10f).toInt(), dp(5f).toInt())
             layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(6f).toInt()
-            }
-            setOnClickListener { callbacks.onToggleDrawMode() }
-        }
-        val minBtn = makeHeaderIconButton(VectorGlyphView.Glyph.MINIMIZE, AnnotationGlassStyle.TEXT_PRIMARY) {
-            callbacks.onMinimize()
-        }
-        val closeBtn = makeHeaderIconButton(VectorGlyphView.Glyph.CLOSE, AnnotationGlassStyle.ACCENT_CORAL) {
-            callbacks.onClose()
-        }
-        header.addView(title)
-        header.addView(drawToggleBtn)
-        header.addView(minBtn)
-        header.addView(closeBtn)
-        addView(header)
-
-        addView(makeDivider())
-
-        // 2. Scrollable Tool Row (all 8 tools)
-        val toolScroll = HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-        }
-        val toolRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        for (tool in AnnotationTool.entries) {
-            val glyph = when (tool) {
-                AnnotationTool.PEN -> VectorGlyphView.Glyph.PEN
-                AnnotationTool.HIGHLIGHTER -> VectorGlyphView.Glyph.HIGHLIGHTER
-                AnnotationTool.PENCIL -> VectorGlyphView.Glyph.PENCIL
-                AnnotationTool.ERASER -> VectorGlyphView.Glyph.ERASER
-                AnnotationTool.LINE -> VectorGlyphView.Glyph.LINE
-                AnnotationTool.ARROW -> VectorGlyphView.Glyph.ARROW
-                AnnotationTool.RECTANGLE -> VectorGlyphView.Glyph.RECTANGLE
-                AnnotationTool.CIRCLE -> VectorGlyphView.Glyph.CIRCLE
-            }
-            val glyphView = VectorGlyphView(context, glyph).apply {
-                layoutParams = LayoutParams(dp(22f).toInt(), dp(22f).toInt())
-            }
-            val cell = LinearLayout(context).apply {
-                orientation = VERTICAL
-                gravity = Gravity.CENTER
-                minimumWidth = dp(40f).toInt()
-                minimumHeight = dp(38f).toInt()
-                setPadding(dp(4f).toInt(), dp(3f).toInt(), dp(4f).toInt(), dp(3f).toInt())
-                contentDescription = tool.displayName
-                layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(4f).toInt()
-                }
-                addView(glyphView)
-                setOnClickListener { callbacks.onSelectTool(tool) }
-            }
-            toolButtons[tool] = cell
-            toolGlyphs[tool] = glyphView
-            toolRow.addView(cell)
-        }
-        toolScroll.addView(toolRow)
-        addView(toolScroll)
-
-        // 3. Action Row: Undo / Redo / Clear / Save Shot / Export PNG
-        val actionRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(7f).toInt()
-            }
-        }
-        undoBtn = VectorGlyphView(context, VectorGlyphView.Glyph.UNDO)
-        redoBtn = VectorGlyphView(context, VectorGlyphView.Glyph.REDO)
-        clearBtn = VectorGlyphView(context, VectorGlyphView.Glyph.CLEAR)
-        actionRow.addView(wrapActionIcon(undoBtn, "Undo") { callbacks.onUndo() })
-        actionRow.addView(wrapActionIcon(redoBtn, "Redo") { callbacks.onRedo() })
-        actionRow.addView(wrapActionIcon(clearBtn, "Clear All") { callbacks.onClearAll() })
-
-        val spacer = View(context).apply { layoutParams = LayoutParams(0, 1, 1f) }
-        actionRow.addView(spacer)
-
-        actionRow.addView(makeLabeledPill(VectorGlyphView.Glyph.SHOT, "Shot") {
-            callbacks.onSaveAnnotatedScreenshot()
-        }.apply {
-            (layoutParams as LayoutParams).marginEnd = dp(5f).toInt()
-        })
-        actionRow.addView(makeLabeledPill(VectorGlyphView.Glyph.PNG, "PNG") {
-            callbacks.onExportTransparentPng()
-        })
-        addView(actionRow)
-
-        addView(makeDivider())
-
-        // 4. Color Swatch Row + Custom Picker Trigger
-        val colorScroll = HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-        }
-        val colorRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        for (color in AnnotationPalette.PRESET_COLORS) {
-            val swatch = ColorSwatchView(context, color).apply {
-                layoutParams = LayoutParams(dp(28f).toInt(), dp(28f).toInt()).apply {
-                    marginEnd = dp(5f).toInt()
-                }
-                setOnClickListener {
-                    callbacks.onSelectColor(color)
-                }
-            }
-            swatchViews.add(swatch)
-            colorRow.addView(swatch)
-        }
-        pickerButton = ColorSwatchView(context, currentColor).apply {
-            isPickerButton = true
-            contentDescription = "Custom color picker"
-            layoutParams = LayoutParams(dp(28f).toInt(), dp(28f).toInt())
-            setOnClickListener {
-                pickerVisible = !pickerVisible
-                customPickerContainer.visibility = if (pickerVisible) VISIBLE else GONE
-            }
-        }
-        colorRow.addView(pickerButton)
-        colorScroll.addView(colorRow)
-        addView(colorScroll)
-
-        // 5. Embedded Custom HSV + Alpha Color Picker (collapsible)
-        customPickerContainer = LinearLayout(context).apply {
-            orientation = VERTICAL
-            visibility = GONE
-            background = AnnotationGlassStyle.chipBackground(false, ::dp, radiusDp = 14f)
-            setPadding(dp(10f).toInt(), dp(8f).toInt(), dp(10f).toInt(), dp(8f).toInt())
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(6f).toInt()
             }
         }
-        val pickerHeader = LinearLayout(context).apply {
+
+        // Shape picker strip (only visible when a Shape tool is active)
+        shapeStripRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = GONE
+            setPadding(0, 0, 0, dp(4f).toInt())
+        }
+        val shapeList = listOf(
+            AnnotationTool.LINE to StudioIconView.StudioIcon.LINE,
+            AnnotationTool.ARROW to StudioIconView.StudioIcon.ARROW,
+            AnnotationTool.RECTANGLE to StudioIconView.StudioIcon.RECT,
+            AnnotationTool.CIRCLE to StudioIconView.StudioIcon.CIRCLE,
+            AnnotationTool.TRIANGLE to StudioIconView.StudioIcon.TRIANGLE,
+            AnnotationTool.STAR to StudioIconView.StudioIcon.STAR
+        )
+        for ((shapeTool, icon) in shapeList) {
+            val iv = StudioIconView(context, icon)
+            val btn = wrapClickableIcon(iv, shapeTool.displayName, widthDp = 32f, heightDp = 28f) {
+                lastShapeTool = shapeTool
+                callbacks.onSelectTool(shapeTool)
+            }
+            shapeButtons[shapeTool] = btn
+            shapeIcons[shapeTool] = iv
+            shapeStripRow.addView(btn)
+        }
+        subCapsule.addView(shapeStripRow)
+
+        // Ink & Shape style sub-row (wave preview + 3 thickness dashes + swatches + sliders)
+        inkRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val pickerTitle = TextView(context).apply {
-            text = "Custom Color"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            setTextColor(AnnotationGlassStyle.TEXT_MUTED)
-            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+        subWavePreview = StrokeWavePreviewView(context).apply {
+            layoutParams = LayoutParams(dp(28f).toInt(), dp(22f).toInt()).apply {
+                marginEnd = dp(3f).toInt()
+            }
         }
+        inkRow.addView(subWavePreview)
+
+        for (i in 0..2) {
+            val dash = ThicknessDashView(context, i * 0.45f).apply {
+                layoutParams = LayoutParams(dp(26f).toInt(), dp(22f).toInt())
+            }
+            val wrap = LinearLayout(context).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(2f).toInt(), dp(2f).toInt(), dp(2f).toInt(), dp(2f).toInt())
+                addView(dash)
+                setOnClickListener {
+                    val preset = currentTool.quickWidthPresetsDp()[i]
+                    callbacks.onBrushSizeChanged(preset)
+                }
+            }
+            thicknessBtns.add(wrap to dash)
+            inkRow.addView(wrap)
+        }
+
+        inkRow.addView(makeVertDivider(heightDp = 16f))
+
+        quickSwatchesContainer = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        inkRow.addView(quickSwatchesContainer)
+
+        customPickerBtn = StudioSwatchView(context, currentColor, isPickerButton = true).apply {
+            contentDescription = "Custom color"
+            layoutParams = LayoutParams(dp(25f).toInt(), dp(25f).toInt()).apply {
+                marginStart = dp(3f).toInt()
+            }
+            setOnClickListener { togglePopover(Popover.COLOR) }
+        }
+        inkRow.addView(customPickerBtn)
+        inkRow.addView(makeVertDivider(heightDp = 16f))
+
+        slidersBtn = wrapClickableIcon(
+            StudioIconView(context, StudioIconView.StudioIcon.SLIDERS),
+            "Stroke & opacity",
+            widthDp = 30f, heightDp = 28f
+        ) { togglePopover(Popover.BRUSH) }
+        inkRow.addView(slidersBtn)
+        subCapsule.addView(inkRow)
+
+        // Eraser sub-row (Pixel vs Stroke + 3 sizes + Clear)
+        eraserRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = GONE
+        }
+        eraserPixelBtn = makeSegmentPill("Pixel") { callbacks.onEraserModeChanged(EraserMode.PIXEL) }
+        eraserStrokeBtn = makeSegmentPill("Stroke") { callbacks.onEraserModeChanged(EraserMode.STROKE) }
+        eraserRow.addView(eraserPixelBtn)
+        eraserRow.addView(eraserStrokeBtn)
+        eraserRow.addView(makeVertDivider(heightDp = 16f))
+        for (i in 0..2) {
+            val dash = ThicknessDashView(context, 0.25f + i * 0.45f).apply {
+                layoutParams = LayoutParams(dp(26f).toInt(), dp(22f).toInt())
+            }
+            val wrap = LinearLayout(context).apply {
+                gravity = Gravity.CENTER
+                addView(dash)
+                setOnClickListener {
+                    callbacks.onBrushSizeChanged(AnnotationTool.ERASER.quickWidthPresetsDp()[i])
+                }
+            }
+            eraserSizeBtns.add(wrap to dash)
+            eraserRow.addView(wrap)
+        }
+        eraserRow.addView(makeVertDivider(heightDp = 16f))
+        eraserRow.addView(makeSegmentPill("Clear", danger = true) { callbacks.onClearAll() })
+        subCapsule.addView(eraserRow)
+
+        // Lasso sub-row (Select All, Duplicate, Recolor, Delete)
+        lassoRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = GONE
+        }
+        lassoInfoLabel = TextView(context).apply {
+            text = "Loop strokes"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextColor(StudioGlass.TEXT_MUTED)
+            setPadding(dp(4f).toInt(), 0, dp(6f).toInt(), 0)
+        }
+        lassoSelectAllBtn = makeSegmentPill("All") { callbacks.onSelectAll() }
+        lassoColorRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = GONE
+        }
+        for (col in listOf(0xFFEF4444.toInt(), 0xFF2563EB.toInt(), 0xFF10B981.toInt(), 0xFFF59E0B.toInt())) {
+            val sw = StudioSwatchView(context, col).apply {
+                layoutParams = LayoutParams(dp(22f).toInt(), dp(22f).toInt()).apply { marginEnd = dp(3f).toInt() }
+                setOnClickListener { callbacks.onRecolorSelection(col) }
+            }
+            lassoColorRow.addView(sw)
+        }
+        lassoDupBtn = wrapClickableIcon(StudioIconView(context, StudioIconView.StudioIcon.DUP), "Duplicate", 28f, 26f) {
+            callbacks.onDuplicateSelection()
+        }
+        lassoDelBtn = wrapClickableIcon(
+            StudioIconView(context, StudioIconView.StudioIcon.DELETE).apply { tintColor = StudioGlass.ACCENT_CORAL },
+            "Delete", 28f, 26f
+        ) { callbacks.onDeleteSelection() }
+        lassoRow.addView(lassoInfoLabel)
+        lassoRow.addView(lassoSelectAllBtn)
+        lassoRow.addView(lassoColorRow)
+        lassoRow.addView(lassoDupBtn)
+        lassoRow.addView(lassoDelBtn)
+        subCapsule.addView(lassoRow)
+
+        addView(subCapsule)
+
+        // --- POPOVERS ---
+        popoverContainer = LinearLayout(context).apply {
+            orientation = VERTICAL
+            visibility = GONE
+            background = StudioGlass.capsule(StudioGlass.POPOVER_BG, 18f, ::dp)
+            elevation = dp(12f)
+            setPadding(dp(12f).toInt(), dp(10f).toInt(), dp(12f).toInt(), dp(10f).toInt())
+            layoutParams = LayoutParams(dp(276f).toInt(), LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6f).toInt()
+            }
+        }
+
+        // Color picker popover
+        colorPopover = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE }
+        val colorHeader = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        colorHeader.addView(TextView(context).apply {
+            text = "Custom Color & Opacity"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(StudioGlass.TEXT_MUTED)
+            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+        })
         hexLabel = TextView(context).apply {
             text = AnnotationPalette.formatHex(currentColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.MONOSPACE
-            setTextColor(AnnotationGlassStyle.TEXT_PRIMARY)
+            setTextColor(StudioGlass.TEXT_PRIMARY)
         }
-        pickerHeader.addView(pickerTitle)
-        pickerHeader.addView(hexLabel)
-        customPickerContainer.addView(pickerHeader)
+        colorHeader.addView(hexLabel)
+        colorPopover.addView(colorHeader)
 
-        hueSlider = ColorGradientSlider(context) { f ->
-            hsv[0] = f * 360f
-            emitCustomColor()
-        }.apply {
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(24f).toInt())
+        hueSlider = ColorGradientSlider(context) { f -> hsv[0] = f * 360f; emitCustomColor() }
+        satSlider = ColorGradientSlider(context) { f -> hsv[1] = f; emitCustomColor() }
+        valSlider = ColorGradientSlider(context) { f -> hsv[2] = f; emitCustomColor() }
+        opacityColorSlider = ColorGradientSlider(context) { f ->
+            currentOpacity = (AnnotationPalette.MIN_OPACITY + f * (1f - AnnotationPalette.MIN_OPACITY)).coerceIn(0.1f, 1f)
+            syncColorSliders()
+            callbacks.onOpacityChanged(currentOpacity)
         }
-        satSlider = ColorGradientSlider(context) { f ->
-            hsv[1] = f
-            emitCustomColor()
-        }.apply {
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(24f).toInt())
-        }
-        valSlider = ColorGradientSlider(context) { f ->
-            hsv[2] = f
-            emitCustomColor()
-        }.apply {
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(24f).toInt())
-        }
-        alphaSlider = ColorGradientSlider(context) { f ->
-            alphaChannel = (f * 255f).toInt().coerceIn(25, 255)
-            emitCustomColor()
-        }.apply {
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(24f).toInt())
-        }
-        customPickerContainer.addView(makeSliderRow("H", hueSlider))
-        customPickerContainer.addView(makeSliderRow("S", satSlider))
-        customPickerContainer.addView(makeSliderRow("B", valSlider))
-        customPickerContainer.addView(makeSliderRow("A", alphaSlider))
-        addView(customPickerContainer)
+        colorPopover.addView(makeLabeledSliderRow("H", hueSlider))
+        colorPopover.addView(makeLabeledSliderRow("S", satSlider))
+        colorPopover.addView(makeLabeledSliderRow("B", valSlider))
+        colorPopover.addView(makeLabeledSliderRow("O", opacityColorSlider))
+        popoverContainer.addView(colorPopover)
 
-        // 6. Brush Size Selector (Live Preview Dot + Slider + Value + Quick Presets)
-        val brushRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8f).toInt()
+        // Brush sliders + Palm rejection popover
+        brushPopover = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE }
+        brushWavePreview = StrokeWavePreviewView(context).apply {
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(36f).toInt()).apply {
+                bottomMargin = dp(4f).toInt()
             }
         }
-        brushPreview = BrushPreviewView(context).apply {
-            layoutParams = LayoutParams(dp(26f).toInt(), dp(26f).toInt()).apply {
-                marginEnd = dp(6f).toInt()
-            }
-        }
-        val maxSlider = (AnnotationPalette.MAX_BRUSH_DP - AnnotationPalette.MIN_BRUSH_DP).toInt()
+        brushPopover.addView(brushWavePreview)
+
+        val sizeHdr = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        sizeHdr.addView(makeMiniLabel("Thickness", 1f))
+        brushSizeLabel = makeMiniLabel("3.5dp", 0f, mono = true)
+        sizeHdr.addView(brushSizeLabel)
+        brushPopover.addView(sizeHdr)
+
         brushSeekBar = SeekBar(context).apply {
-            max = maxSlider
-            progress = (currentBrushDp - AnnotationPalette.MIN_BRUSH_DP).toInt()
-            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+            max = ((AnnotationPalette.MAX_BRUSH_DP - AnnotationPalette.MIN_BRUSH_DP) * 2).toInt()
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    if (fromUser) {
-                        val size = AnnotationPalette.MIN_BRUSH_DP + progress.toFloat()
-                        callbacks.onBrushSizeChanged(size)
-                    }
+                    if (fromUser) callbacks.onBrushSizeChanged(AnnotationPalette.MIN_BRUSH_DP + progress * 0.5f)
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {}
             })
         }
-        brushSizeLabel = TextView(context).apply {
-            text = "${currentBrushDp.toInt()}dp"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            typeface = Typeface.MONOSPACE
-            setTextColor(AnnotationGlassStyle.TEXT_PRIMARY)
-            minWidth = dp(34f).toInt()
-            gravity = Gravity.END
-        }
-        brushRow.addView(brushPreview)
-        brushRow.addView(brushSeekBar)
-        brushRow.addView(brushSizeLabel)
-        addView(brushRow)
+        brushPopover.addView(brushSeekBar)
 
-        val presetRow = LinearLayout(context).apply {
+        val opHdr = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(4f).toInt()
+                topMargin = dp(6f).toInt()
             }
         }
-        val labels = arrayOf("S", "M", "L", "XL")
-        AnnotationPalette.BRUSH_PRESETS_DP.forEachIndexed { idx, presetDp ->
-            val btn = TextView(context).apply {
-                text = labels[idx]
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                setTextColor(AnnotationGlassStyle.TEXT_PRIMARY)
-                gravity = Gravity.CENTER
-                background = AnnotationGlassStyle.chipBackground(false, ::dp, radiusDp = 8f)
-                setPadding(dp(8f).toInt(), dp(3f).toInt(), dp(8f).toInt(), dp(3f).toInt())
-                layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx < labels.lastIndex) marginEnd = dp(4f).toInt()
+        opHdr.addView(makeMiniLabel("Opacity", 1f))
+        opacityLabel = makeMiniLabel("100%", 0f, mono = true)
+        opHdr.addView(opacityLabel)
+        brushPopover.addView(opHdr)
+
+        opacitySeekBar = SeekBar(context).apply {
+            max = 90 // 10%..100%
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) callbacks.onOpacityChanged((10 + progress) / 100f)
                 }
-                setOnClickListener { callbacks.onBrushSizeChanged(presetDp) }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        brushPopover.addView(opacitySeekBar)
+
+        val palmLabel = makeMiniLabel("Palm Rejection", 0f).apply {
+            setPadding(0, dp(8f).toInt(), 0, dp(4f).toInt())
+        }
+        brushPopover.addView(palmLabel)
+        val palmRow = LinearLayout(context).apply { orientation = HORIZONTAL }
+        for (mode in PalmRejectionMode.entries) {
+            val pill = makeSegmentPill(mode.label) { callbacks.onPalmRejectionChanged(mode) }.apply {
+                layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = if (mode != PalmRejectionMode.OFF) dp(4f).toInt() else 0
+                }
+                gravity = Gravity.CENTER
             }
-            presetRow.addView(btn)
+            palmButtons[mode] = pill
+            palmRow.addView(pill)
         }
-        addView(presetRow)
+        brushPopover.addView(palmRow)
+        popoverContainer.addView(brushPopover)
 
-        // 7. Inline feedback toast inside the panel
-        toastLabel = TextView(context).apply {
-            text = ""
-            visibility = GONE
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            setTextColor(AnnotationGlassStyle.ACCENT_CYAN)
+        // More / Export popover
+        morePopover = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER; visibility = GONE }
+        morePopover.addView(makePopoverAction(StudioIconView.StudioIcon.SHOT, "Shot") {
+            activePopover = Popover.NONE; syncPopovers(); callbacks.onSaveAnnotatedScreenshot()
+        })
+        morePopover.addView(makePopoverAction(StudioIconView.StudioIcon.PNG, "PNG") {
+            activePopover = Popover.NONE; syncPopovers(); callbacks.onExportTransparentPng()
+        })
+        peekLabel = TextView(context).apply {
+            text = "Hide"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            setTextColor(StudioGlass.TEXT_PRIMARY)
             gravity = Gravity.CENTER
-            setPadding(dp(6f).toInt(), dp(5f).toInt(), dp(6f).toInt(), dp(1f).toInt())
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
-        addView(toastLabel)
+        morePopover.addView(LinearLayout(context).apply {
+            orientation = VERTICAL
+            gravity = Gravity.CENTER
+            background = StudioGlass.chip(false, ::dp, 12f)
+            setPadding(dp(8f).toInt(), dp(6f).toInt(), dp(8f).toInt(), dp(6f).toInt())
+            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4f).toInt() }
+            addView(StudioIconView(context, StudioIconView.StudioIcon.EYE).apply {
+                layoutParams = LayoutParams(dp(18f).toInt(), dp(18f).toInt())
+            })
+            addView(peekLabel)
+            setOnClickListener { callbacks.onToggleHideInk() }
+        })
+        morePopover.addView(makePopoverAction(StudioIconView.StudioIcon.CLEAR, "Clear", danger = true) {
+            activePopover = Popover.NONE; syncPopovers(); callbacks.onClearAll()
+        })
+        morePopover.addView(makePopoverAction(StudioIconView.StudioIcon.CLOSE, "Close", danger = true) {
+            callbacks.onClose()
+        }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        popoverContainer.addView(morePopover)
 
-        syncPickerGradients()
-        updateState(
-            drawingEnabled = true,
-            tool = currentTool,
-            colorArgb = currentColor,
-            brushDp = currentBrushDp,
-            canUndo = false,
-            canRedo = false,
-            hasContent = false
-        )
+        addView(popoverContainer)
+
+        // Compact zoom badge (only shown when zoomed > 1.03x)
+        zoomResetPill = TextView(context).apply {
+            visibility = GONE
+            text = "1.0× Reset"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.MONOSPACE
+            setTextColor(StudioGlass.ACCENT)
+            background = StudioGlass.capsule(StudioGlass.CAPSULE_BG, 999f, ::dp)
+            setPadding(dp(10f).toInt(), dp(4f).toInt(), dp(10f).toInt(), dp(4f).toInt())
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(5f).toInt()
+            }
+            setOnClickListener { callbacks.onResetZoom() }
+        }
+        addView(zoomResetPill)
+
+        // Sleek transient status / AI progress pill
+        statusPill = TextView(context).apply {
+            visibility = GONE
+            text = ""
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextColor(StudioGlass.TEXT_PRIMARY)
+            background = StudioGlass.capsule(0xE8171A21.toInt(), 999f, ::dp)
+            setPadding(dp(12f).toInt(), dp(5f).toInt(), dp(12f).toInt(), dp(5f).toInt())
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(5f).toInt()
+            }
+        }
+        addView(statusPill)
+
+        rebuildQuickSwatches(highlighter = false)
+        hsv = AnnotationPalette.argbToHsv(currentColor)
+        syncColorSliders()
     }
 
     fun updateState(
@@ -881,99 +1121,291 @@ internal class AnnotationToolbarPanel(
         tool: AnnotationTool,
         colorArgb: Int,
         brushDp: Float,
+        opacity: Float,
+        eraserMode: EraserMode,
+        palmMode: PalmRejectionMode,
         canUndo: Boolean,
         canRedo: Boolean,
-        hasContent: Boolean
+        hasContent: Boolean,
+        selectionCount: Int,
+        hideInk: Boolean,
+        zoomScale: Float
     ) {
         currentTool = tool
         currentColor = colorArgb
         currentBrushDp = AnnotationPalette.clampBrushDp(brushDp)
+        currentOpacity = AnnotationPalette.clampOpacity(opacity)
+        if (tool.isShape) lastShapeTool = tool
 
-        drawToggleBtn.text = if (drawingEnabled) "DRAW ON" else "TAP THRU"
-        drawToggleBtn.setTextColor(
-            if (drawingEnabled) AnnotationGlassStyle.ACCENT_GREEN else AnnotationGlassStyle.TEXT_MUTED
-        )
-        drawToggleBtn.background = AnnotationGlassStyle.pillBackground(
-            active = drawingEnabled,
-            activeColor = AnnotationGlassStyle.ACCENT_GREEN,
-            dp = ::dp
-        )
+        // Deck 1 highlights
+        undoIcon.tintColor = if (canUndo) StudioGlass.TEXT_PRIMARY else 0x4DFFFFFF
+        undoIcon.isEnabled = canUndo
+        redoIcon.tintColor = if (canRedo) StudioGlass.TEXT_PRIMARY else 0x4DFFFFFF
+        redoIcon.isEnabled = canRedo
 
-        for ((t, cell) in toolButtons) {
-            val selected = t == tool
-            cell.background = AnnotationGlassStyle.chipBackground(selected, ::dp, radiusDp = 12f)
-            toolGlyphs[t]?.tintColor = if (selected) AnnotationGlassStyle.ACCENT_CYAN else AnnotationGlassStyle.TEXT_PRIMARY
+        val tapThru = !drawingEnabled
+        handBtn.background = StudioGlass.activeIconPill(tapThru, StudioGlass.ACCENT_AMBER, ::dp)
+        handIcon.tintColor = if (tapThru) StudioGlass.ACCENT_AMBER else StudioGlass.TEXT_MUTED
+
+        for ((t, btn) in mainToolBtns) {
+            val active = drawingEnabled && t == tool
+            btn.background = StudioGlass.activeIconPill(active, StudioGlass.ACCENT, ::dp)
+            mainToolIcons[t]?.tintColor = if (active) StudioGlass.ACCENT else StudioGlass.TEXT_PRIMARY
+        }
+        val shapeActive = drawingEnabled && tool.isShape
+        shapesBtn.background = StudioGlass.activeIconPill(shapeActive, StudioGlass.ACCENT, ::dp)
+        shapesIcon.tintColor = if (shapeActive) StudioGlass.ACCENT else StudioGlass.TEXT_PRIMARY
+
+        // Deck 2 contextual switch
+        val isHighlighter = tool == AnnotationTool.HIGHLIGHTER
+        if (isHighlighter != currentPaletteIsHighlighter) {
+            rebuildQuickSwatches(isHighlighter)
+        }
+        shapeStripRow.visibility = if (tool.isShape) VISIBLE else GONE
+        inkRow.visibility = if (!tool.isEraser && !tool.isSelection) VISIBLE else GONE
+        eraserRow.visibility = if (tool.isEraser) VISIBLE else GONE
+        lassoRow.visibility = if (tool.isSelection) VISIBLE else GONE
+
+        if (tool.isShape) {
+            for ((st, btn) in shapeButtons) {
+                val active = st == tool
+                btn.background = StudioGlass.chip(active, ::dp, 10f)
+                shapeIcons[st]?.tintColor = if (active) StudioGlass.ACCENT else StudioGlass.TEXT_PRIMARY
+            }
         }
 
-        val rgbMask = colorArgb and 0x00FFFFFF
-        var matchedPreset = false
-        for (sw in swatchViews) {
-            val match = (sw.swatchColor and 0x00FFFFFF) == rgbMask && ((colorArgb ushr 24) and 0xFF) == 255
-            sw.swatchSelected = match
-            if (match) matchedPreset = true
-        }
-        pickerButton.swatchColor = colorArgb
-        pickerButton.swatchSelected = !matchedPreset
-        pickerButton.invalidate()
+        // Ink row sync
+        subWavePreview.previewColor = colorArgb
+        subWavePreview.previewWidthPx = dp(currentBrushDp).coerceAtMost(dp(11f))
+        subWavePreview.previewOpacity = currentOpacity
 
+        val presets = tool.quickWidthPresetsDp()
+        thicknessBtns.forEachIndexed { idx, (wrap, dash) ->
+            val targetDp = presets[idx]
+            val close = kotlin.math.abs(currentBrushDp - targetDp) <= 0.75f
+            wrap.background = StudioGlass.chip(close, ::dp, 999f)
+            dash.dashSelected = close
+            dash.lineColor = StudioGlass.TEXT_PRIMARY
+        }
+
+        val rgb = colorArgb and 0x00FFFFFF
+        var matched = false
+        for (sw in quickSwatches) {
+            val hit = (sw.swatchColor and 0x00FFFFFF) == rgb
+            sw.swatchSelected = hit
+            if (hit) matched = true
+        }
+        customPickerBtn.swatchColor = colorArgb
+        customPickerBtn.swatchSelected = !matched
+        customPickerBtn.invalidate()
+
+        // Eraser row sync
+        eraserPixelBtn.background = StudioGlass.chip(eraserMode == EraserMode.PIXEL, ::dp)
+        eraserPixelBtn.setTextColor(if (eraserMode == EraserMode.PIXEL) StudioGlass.ACCENT else StudioGlass.TEXT_PRIMARY)
+        eraserStrokeBtn.background = StudioGlass.chip(eraserMode == EraserMode.STROKE, ::dp)
+        eraserStrokeBtn.setTextColor(if (eraserMode == EraserMode.STROKE) StudioGlass.ACCENT else StudioGlass.TEXT_PRIMARY)
+        val ePresets = AnnotationTool.ERASER.quickWidthPresetsDp()
+        eraserSizeBtns.forEachIndexed { idx, (wrap, dash) ->
+            val close = kotlin.math.abs(currentBrushDp - ePresets[idx]) <= 2f
+            wrap.background = StudioGlass.chip(close, ::dp, 999f)
+            dash.dashSelected = close
+        }
+
+        // Lasso row sync
+        if (selectionCount > 0) {
+            lassoInfoLabel.text = "$selectionCount sel"
+            lassoSelectAllBtn.visibility = GONE
+            lassoColorRow.visibility = VISIBLE
+            lassoDupBtn.visibility = VISIBLE
+            lassoDelBtn.visibility = VISIBLE
+        } else {
+            lassoInfoLabel.text = "Loop to select"
+            lassoSelectAllBtn.visibility = if (hasContent) VISIBLE else GONE
+            lassoColorRow.visibility = GONE
+            lassoDupBtn.visibility = GONE
+            lassoDelBtn.visibility = GONE
+        }
+
+        // Popovers sync
         if (lastEmittedColorArgb != colorArgb) {
             hsv = AnnotationPalette.argbToHsv(colorArgb)
-            alphaChannel = (colorArgb ushr 24) and 0xFF
             lastEmittedColorArgb = null
         }
-        syncPickerGradients()
-        hexLabel.text = AnnotationPalette.formatHex(colorArgb, includeAlpha = alphaChannel < 255)
+        syncColorSliders()
+        hexLabel.text = "${AnnotationPalette.formatHex(colorArgb)} ${(currentOpacity * 100).toInt()}%"
 
-        val progress = (currentBrushDp - AnnotationPalette.MIN_BRUSH_DP).toInt()
-        if (brushSeekBar.progress != progress) brushSeekBar.progress = progress
-        brushSizeLabel.text = "${currentBrushDp.toInt()}dp"
+        brushWavePreview.previewColor = colorArgb
+        brushWavePreview.previewWidthPx = dp(currentBrushDp)
+        brushWavePreview.previewOpacity = currentOpacity
+        val targetProg = ((currentBrushDp - AnnotationPalette.MIN_BRUSH_DP) * 2f).toInt()
+        if (brushSeekBar.progress != targetProg) brushSeekBar.progress = targetProg
+        brushSizeLabel.text = String.format(java.util.Locale.US, "%.1fdp", currentBrushDp)
 
-        val previewPx = dp(currentBrushDp * tool.widthMultiplier()) * 0.5f
-        brushPreview.previewRadiusPx = previewPx.coerceAtLeast(dp(2f))
-        brushPreview.previewColor = if (tool.isEraser) {
-            0x88FFFFFF.toInt()
-        } else {
-            AnnotationPalette.applyAlpha(colorArgb, tool.defaultAlphaMultiplier())
+        val opProg = ((currentOpacity * 100f).toInt() - 10).coerceIn(0, 90)
+        if (opacitySeekBar.progress != opProg) opacitySeekBar.progress = opProg
+        opacityLabel.text = "${(currentOpacity * 100f).toInt()}%"
+
+        for ((m, pill) in palmButtons) {
+            val active = m == palmMode
+            pill.background = StudioGlass.chip(active, ::dp)
+            pill.setTextColor(if (active) StudioGlass.ACCENT else StudioGlass.TEXT_PRIMARY)
         }
 
-        undoBtn.isEnabled = canUndo
-        undoBtn.alpha = if (canUndo) 1f else 0.35f
-        redoBtn.isEnabled = canRedo
-        redoBtn.alpha = if (canRedo) 1f else 0.35f
-        clearBtn.isEnabled = hasContent
-        clearBtn.alpha = if (hasContent) 1f else 0.35f
+        peekLabel.text = if (hideInk) "Show" else "Hide"
+        if (zoomScale > 1.03f) {
+            zoomResetPill.visibility = VISIBLE
+            zoomResetPill.text = String.format(java.util.Locale.US, "%.1f× · Reset", zoomScale)
+        } else {
+            zoomResetPill.visibility = GONE
+        }
     }
 
-    fun showMessage(msg: String) {
-        toastLabel.text = msg
-        toastLabel.visibility = if (msg.isBlank()) GONE else VISIBLE
+    fun showStatus(message: String) {
+        statusPill.text = message
+        statusPill.visibility = if (message.isBlank()) GONE else VISIBLE
+    }
+
+    fun closePopovers() {
+        if (activePopover != Popover.NONE) {
+            activePopover = Popover.NONE
+            syncPopovers()
+        }
+    }
+
+    private fun togglePopover(target: Popover) {
+        activePopover = if (activePopover == target) Popover.NONE else target
+        syncPopovers()
+    }
+
+    private fun syncPopovers() {
+        popoverContainer.visibility = if (activePopover == Popover.NONE) GONE else VISIBLE
+        colorPopover.visibility = if (activePopover == Popover.COLOR) VISIBLE else GONE
+        brushPopover.visibility = if (activePopover == Popover.BRUSH) VISIBLE else GONE
+        morePopover.visibility = if (activePopover == Popover.MORE) VISIBLE else GONE
+        slidersBtn.background = StudioGlass.activeIconPill(activePopover == Popover.BRUSH, StudioGlass.ACCENT, ::dp)
+        moreBtn.background = StudioGlass.activeIconPill(activePopover == Popover.MORE, StudioGlass.ACCENT, ::dp)
+    }
+
+    private fun rebuildQuickSwatches(highlighter: Boolean) {
+        currentPaletteIsHighlighter = highlighter
+        quickSwatchesContainer.removeAllViews()
+        quickSwatches.clear()
+        val colors = if (highlighter) {
+            AnnotationPalette.HIGHLIGHTER_COLORS.take(5)
+        } else {
+            listOf(
+                AnnotationPalette.PRESET_COLORS[0], // Graphite black
+                AnnotationPalette.PRESET_COLORS[1], // Cobalt
+                AnnotationPalette.PRESET_COLORS[2], // Vermilion
+                AnnotationPalette.PRESET_COLORS[3], // Amber
+                AnnotationPalette.PRESET_COLORS[7]  // White
+            )
+        }
+        for (col in colors) {
+            val sw = StudioSwatchView(context, col).apply {
+                layoutParams = LayoutParams(dp(24f).toInt(), dp(24f).toInt()).apply {
+                    marginEnd = dp(3f).toInt()
+                }
+                setOnClickListener { callbacks.onSelectColor(col) }
+            }
+            quickSwatches.add(sw)
+            quickSwatchesContainer.addView(sw)
+        }
     }
 
     private fun emitCustomColor() {
-        val next = AnnotationPalette.hsvToArgb(hsv[0], hsv[1], hsv[2], alphaChannel)
+        val next = AnnotationPalette.hsvToArgb(hsv[0], hsv[1], hsv[2], 255)
         lastEmittedColorArgb = next
-        syncPickerGradients()
-        hexLabel.text = AnnotationPalette.formatHex(next, includeAlpha = alphaChannel < 255)
+        syncColorSliders()
+        hexLabel.text = "${AnnotationPalette.formatHex(next)} ${(currentOpacity * 100).toInt()}%"
         callbacks.onSelectColor(next)
     }
 
-    private fun syncPickerGradients() {
-        val noSat = AnnotationPalette.hsvToArgb(hsv[0], 0f, hsv[2], 255)
-        val fullSat = AnnotationPalette.hsvToArgb(hsv[0], 1f, hsv[2], 255)
-        val fullVal = AnnotationPalette.hsvToArgb(hsv[0], hsv[1], 1f, 255)
-        val rgbZero = AnnotationPalette.hsvToArgb(hsv[0], hsv[1], hsv[2], 0)
-        val rgbFull = AnnotationPalette.hsvToArgb(hsv[0], hsv[1], hsv[2], 255)
-
+    private fun syncColorSliders() {
         hueSlider.fraction = hsv[0] / 360f
-        satSlider.setGradientColors(noSat, fullSat)
+        satSlider.setGradientColors(
+            AnnotationPalette.hsvToArgb(hsv[0], 0f, hsv[2], 255),
+            AnnotationPalette.hsvToArgb(hsv[0], 1f, hsv[2], 255)
+        )
         satSlider.fraction = hsv[1]
-        valSlider.setGradientColors(Color.BLACK, fullVal)
+        valSlider.setGradientColors(Color.BLACK, AnnotationPalette.hsvToArgb(hsv[0], hsv[1], 1f, 255))
         valSlider.fraction = hsv[2]
-        alphaSlider.setGradientColors(rgbZero, rgbFull)
-        alphaSlider.fraction = alphaChannel / 255f
+        opacityColorSlider.setGradientColors(
+            AnnotationPalette.hsvToArgb(hsv[0], hsv[1], hsv[2], 25),
+            AnnotationPalette.hsvToArgb(hsv[0], hsv[1], hsv[2], 255)
+        )
+        opacityColorSlider.fraction = ((currentOpacity - AnnotationPalette.MIN_OPACITY) / (1f - AnnotationPalette.MIN_OPACITY))
+            .coerceIn(0f, 1f)
     }
 
-    private fun makeSliderRow(label: String, slider: ColorGradientSlider): LinearLayout =
+    private fun wrapIcon(view: View, desc: String, widthDp: Float = 32f, heightDp: Float = 32f): LinearLayout {
+        view.layoutParams = LayoutParams(dp(20f).toInt(), dp(20f).toInt())
+        return LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            contentDescription = desc
+            layoutParams = LayoutParams(dp(widthDp).toInt(), dp(heightDp).toInt()).apply {
+                marginEnd = dp(1f).toInt()
+            }
+            addView(view)
+        }
+    }
+
+    private fun wrapClickableIcon(
+        view: View,
+        desc: String,
+        widthDp: Float = 32f,
+        heightDp: Float = 32f,
+        onClick: () -> Unit
+    ): LinearLayout = wrapIcon(view, desc, widthDp, heightDp).apply {
+        setOnClickListener { onClick() }
+    }
+
+    private fun makeVertDivider(heightDp: Float = 18f): View = View(context).apply {
+        setBackgroundColor(StudioGlass.DIVIDER)
+        layoutParams = LayoutParams(dp(0.9f).toInt().coerceAtLeast(1), dp(heightDp).toInt()).apply {
+            marginStart = dp(4f).toInt()
+            marginEnd = dp(4f).toInt()
+        }
+    }
+
+    private fun makeSegmentPill(label: String, danger: Boolean = false, onClick: () -> Unit): TextView =
+        TextView(context).apply {
+            text = label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(if (danger) StudioGlass.ACCENT_CORAL else StudioGlass.TEXT_PRIMARY)
+            background = StudioGlass.chip(false, ::dp)
+            setPadding(dp(8f).toInt(), dp(4f).toInt(), dp(8f).toInt(), dp(4f).toInt())
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(4f).toInt()
+            }
+            setOnClickListener { onClick() }
+        }
+
+    private fun makePopoverAction(
+        icon: StudioIconView.StudioIcon,
+        label: String,
+        danger: Boolean = false,
+        onClick: () -> Unit
+    ): LinearLayout = LinearLayout(context).apply {
+        orientation = VERTICAL
+        gravity = Gravity.CENTER
+        background = StudioGlass.chip(false, ::dp, 12f)
+        setPadding(dp(6f).toInt(), dp(6f).toInt(), dp(6f).toInt(), dp(6f).toInt())
+        layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4f).toInt() }
+        addView(StudioIconView(context, icon).apply {
+            tintColor = if (danger) StudioGlass.ACCENT_CORAL else StudioGlass.TEXT_PRIMARY
+            layoutParams = LayoutParams(dp(18f).toInt(), dp(18f).toInt())
+        })
+        addView(TextView(context).apply {
+            text = label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            setTextColor(if (danger) StudioGlass.ACCENT_CORAL else StudioGlass.TEXT_PRIMARY)
+        })
+        setOnClickListener { onClick() }
+    }
+
+    private fun makeLabeledSliderRow(label: String, slider: ColorGradientSlider): LinearLayout =
         LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -981,77 +1413,21 @@ internal class AnnotationToolbarPanel(
                 text = label
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
                 typeface = Typeface.MONOSPACE
-                setTextColor(AnnotationGlassStyle.TEXT_MUTED)
+                setTextColor(StudioGlass.TEXT_MUTED)
                 minWidth = dp(14f).toInt()
             })
             addView(slider, LayoutParams(0, dp(22f).toInt(), 1f))
         }
 
-    private fun makeHeaderIconButton(
-        glyph: VectorGlyphView.Glyph,
-        tint: Int,
-        onClick: () -> Unit
-    ): View {
-        val gv = VectorGlyphView(context, glyph).apply {
-            tintColor = tint
-            layoutParams = LayoutParams(dp(18f).toInt(), dp(18f).toInt())
+    private fun makeMiniLabel(text: String, weight: Float, mono: Boolean = false): TextView =
+        TextView(context).apply {
+            this.text = text
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setTextColor(if (mono) StudioGlass.TEXT_PRIMARY else StudioGlass.TEXT_MUTED)
+            if (mono) typeface = Typeface.MONOSPACE
+            layoutParams = if (weight > 0f) LayoutParams(0, LayoutParams.WRAP_CONTENT, weight)
+            else LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
         }
-        return LinearLayout(context).apply {
-            gravity = Gravity.CENTER
-            minimumWidth = dp(30f).toInt()
-            minimumHeight = dp(30f).toInt()
-            background = AnnotationGlassStyle.chipBackground(false, ::dp, radiusDp = 10f)
-            layoutParams = LayoutParams(dp(30f).toInt(), dp(30f).toInt()).apply {
-                marginStart = dp(4f).toInt()
-            }
-            addView(gv)
-            setOnClickListener { onClick() }
-        }
-    }
-
-    private fun wrapActionIcon(view: VectorGlyphView, desc: String, onClick: () -> Unit): View {
-        view.layoutParams = LayoutParams(dp(18f).toInt(), dp(18f).toInt())
-        return LinearLayout(context).apply {
-            gravity = Gravity.CENTER
-            contentDescription = desc
-            background = AnnotationGlassStyle.chipBackground(false, ::dp, radiusDp = 10f)
-            layoutParams = LayoutParams(dp(34f).toInt(), dp(32f).toInt()).apply {
-                marginEnd = dp(4f).toInt()
-            }
-            addView(view)
-            setOnClickListener { onClick() }
-        }
-    }
-
-    private fun makeLabeledPill(glyph: VectorGlyphView.Glyph, label: String, onClick: () -> Unit): View =
-        LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER
-            background = AnnotationGlassStyle.chipBackground(false, ::dp, radiusDp = 10f)
-            setPadding(dp(7f).toInt(), dp(4f).toInt(), dp(8f).toInt(), dp(4f).toInt())
-            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(32f).toInt())
-            addView(VectorGlyphView(context, glyph).apply {
-                tintColor = AnnotationGlassStyle.ACCENT_CYAN
-                layoutParams = LayoutParams(dp(16f).toInt(), dp(16f).toInt()).apply {
-                    marginEnd = dp(4f).toInt()
-                }
-            })
-            addView(TextView(context).apply {
-                text = label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                setTextColor(AnnotationGlassStyle.TEXT_PRIMARY)
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            })
-            setOnClickListener { onClick() }
-        }
-
-    private fun makeDivider(): View = View(context).apply {
-        setBackgroundColor(0x22BAE6FD)
-        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(1f).toInt().coerceAtLeast(1)).apply {
-            topMargin = dp(7f).toInt()
-            bottomMargin = dp(7f).toInt()
-        }
-    }
 
     private fun dp(v: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)

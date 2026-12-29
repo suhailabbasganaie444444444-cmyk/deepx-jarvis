@@ -1,8 +1,8 @@
 package ai.skydive.agent.overlay.annotation
 
+import ai.skydive.agent.BuildConfig
 import android.content.Context
 import android.provider.Settings
-import ai.skydive.agent.BuildConfig
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -27,16 +27,20 @@ data class NormalizedStrokeSpec(
     val tool: AnnotationTool,
     val colorArgb: Int,
     val brushDp: Float,
-    val normalizedPoints: List<Pair<Float, Float>>
+    val normalizedPoints: List<Pair<Float, Float>>,
+    val opacity: Float = tool.defaultOpacity(),
+    val componentTag: String = ""
 )
 
 sealed interface AnnotationCommand {
     data class DrawBatch(
         val strokes: List<NormalizedStrokeSpec>,
         val clearFirst: Boolean = false,
-        val animate: Boolean = true
+        val animate: Boolean = true,
+        val label: String = ""
     ) : AnnotationCommand
 
+    data class StatusMessage(val message: String, val persistMs: Long = 3_000L) : AnnotationCommand
     data object Undo : AnnotationCommand
     data object Redo : AnnotationCommand
     data object Clear : AnnotationCommand
@@ -47,13 +51,12 @@ sealed interface AnnotationCommand {
 }
 
 /**
- * Thread-safe command bus and parser bridging Gemini Live Voice / Chat / MCP directly to
- * [ScreenAnnotationService] so AI assistants can physically draw onto the exact same canvas
- * users annotate with.
+ * Thread-safe command bus and parser bridging Gemini Live Voice / Chat / AiDrawingPlanner
+ * directly to [ScreenAnnotationService].
  */
 object ScreenAnnotationBridge {
 
-    const val MAX_STROKES_PER_BATCH = 40
+    const val MAX_STROKES_PER_BATCH = 64
     const val MAX_POINTS_PER_STROKE = 180
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -83,11 +86,6 @@ object ScreenAnnotationBridge {
         pendingQueue.clear()
     }
 
-    /**
-     * Dispatches [command] directly to the active overlay if running; otherwise queues it
-     * and auto-starts [ScreenAnnotationService] (in pass-through mode so app touches keep working).
-     * Returns `(ok, overlayStartedNow, errorMessage)`.
-     */
     fun dispatch(
         context: Context,
         command: AnnotationCommand,
@@ -121,38 +119,40 @@ object ScreenAnnotationBridge {
         }
     }
 
-    fun parseTool(raw: String?): AnnotationTool = when (raw?.trim()?.lowercase(Locale.US)?.replace('-', '_')?.replace(' ', '_')) {
-        "highlighter", "highlight", "marker" -> AnnotationTool.HIGHLIGHTER
-        "pencil", "sketch", "graphite" -> AnnotationTool.PENCIL
-        "eraser", "erase", "rub" -> AnnotationTool.ERASER
-        "line", "straight_line" -> AnnotationTool.LINE
-        "arrow", "pointer" -> AnnotationTool.ARROW
-        "rectangle", "rect", "box", "square" -> AnnotationTool.RECTANGLE
-        "circle", "oval", "ellipse", "ring", "spotlight" -> AnnotationTool.CIRCLE
-        else -> AnnotationTool.PEN
-    }
+    fun parseTool(raw: String?): AnnotationTool =
+        when (raw?.trim()?.lowercase(Locale.US)?.replace('-', '_')?.replace(' ', '_')) {
+            "fountain", "fountain_pen", "calligraphy", "brush" -> AnnotationTool.FOUNTAIN_PEN
+            "highlighter", "highlight", "marker" -> AnnotationTool.HIGHLIGHTER
+            "pencil", "sketch", "graphite", "charcoal" -> AnnotationTool.PENCIL
+            "eraser", "erase", "rub" -> AnnotationTool.ERASER
+            "lasso", "select" -> AnnotationTool.LASSO
+            "line", "straight_line" -> AnnotationTool.LINE
+            "arrow", "pointer" -> AnnotationTool.ARROW
+            "rectangle", "rect", "box", "square" -> AnnotationTool.RECTANGLE
+            "circle", "oval", "ellipse", "ring", "spotlight" -> AnnotationTool.CIRCLE
+            "triangle" -> AnnotationTool.TRIANGLE
+            "star" -> AnnotationTool.STAR
+            else -> AnnotationTool.BALLPOINT_PEN
+        }
 
-    /**
-     * Pure-Kotlin color parser accepting `#RGB`, `#RRGGBB`, `#AARRGGBB`, or common color names.
-     */
-    fun parseColor(raw: String?, fallback: Int = AnnotationPalette.PRESET_COLORS[0]): Int {
+    fun parseColor(raw: String?, fallback: Int = AnnotationPalette.PRESET_COLORS[1]): Int {
         val clean = raw?.trim()?.lowercase(Locale.US).orEmpty()
         if (clean.isEmpty()) return fallback
         val named = when (clean) {
-            "cyan", "sky", "aqua", "ice", "light_blue", "lightblue" -> 0xFF38BDF8.toInt()
-            "blue" -> 0xFF3B82F6.toInt()
+            "cyan", "sky", "aqua", "ice", "light_blue", "lightblue" -> 0xFF0EA5E9.toInt()
+            "blue", "cobalt" -> 0xFF2563EB.toInt()
             "navy", "dark_blue" -> 0xFF1D4ED8.toInt()
-            "red", "crimson" -> 0xFFEF4444.toInt()
+            "red", "crimson", "vermilion" -> 0xFFEF4444.toInt()
             "rose", "coral", "pink" -> 0xFFFB7185.toInt()
-            "yellow", "gold", "amber", "solar" -> 0xFFFBBF24.toInt()
+            "yellow", "gold", "amber", "solar" -> 0xFFF59E0B.toInt()
             "orange" -> 0xFFF97316.toInt()
-            "green", "emerald", "mint" -> 0xFF34D399.toInt()
+            "green", "emerald", "mint" -> 0xFF10B981.toInt()
             "lime" -> 0xFF84CC16.toInt()
-            "purple", "violet", "lavender" -> 0xFFA78BFA.toInt()
+            "purple", "violet", "lavender", "iris" -> 0xFF8B5CF6.toInt()
             "magenta" -> 0xFFEC4899.toInt()
             "white" -> 0xFFFFFFFF.toInt()
-            "black", "obsidian", "dark" -> 0xFF0F172A.toInt()
-            "gray", "grey", "silver" -> 0xFF94A3B8.toInt()
+            "black", "obsidian", "dark", "graphite" -> 0xFF181C23.toInt()
+            "gray", "grey", "silver" -> 0xFF64748B.toInt()
             else -> null
         }
         if (named != null) return named
@@ -175,42 +175,42 @@ object ScreenAnnotationBridge {
         }
     }
 
-    /**
-     * Parses a JSON array (or object wrapping `"strokes":[...]`) into normalized strokes.
-     */
     fun parseStrokesJson(rawJson: String): List<NormalizedStrokeSpec> {
         val trimmed = rawJson.trim()
         if (trimmed.isEmpty()) return emptyList()
-        val element = runCatching { json.parseToJsonElement(trimmed) }.getOrNull() ?: return emptyList()
-        val array: JsonArray = when (element) {
+        val element = runCatching { json.parseToJsonElement(trimmed) }.getOrNull()
+        val array: JsonArray? = when (element) {
             is JsonArray -> element
             is JsonObject -> element["strokes"]?.let { runCatching { it.jsonArray }.getOrNull() }
                 ?: element["shapes"]?.let { runCatching { it.jsonArray }.getOrNull() }
-                ?: return emptyList()
-            else -> return emptyList()
+            else -> null
         }
-        val out = ArrayList<NormalizedStrokeSpec>()
-        for (item in array) {
-            if (out.size >= MAX_STROKES_PER_BATCH) break
-            val obj = runCatching { item.jsonObject }.getOrNull() ?: continue
-            parseSingleObject(obj)?.let { out.add(it) }
+        if (array != null) {
+            val out = ArrayList<NormalizedStrokeSpec>()
+            for (item in array) {
+                if (out.size >= MAX_STROKES_PER_BATCH) break
+                val obj = runCatching { item.jsonObject }.getOrNull() ?: continue
+                parseSingleObject(obj)?.let { out.add(it) }
+            }
+            return out
         }
-        return out
+        // Fallback: rescue complete strokes from partial/truncated JSON
+        return AiDrawingPlanner.parseAndCompileStrokes(trimmed)
     }
 
-    /**
-     * Builds a single [NormalizedStrokeSpec] from flat tool arguments (used when Gemini passes
-     * `tool`, `color`, `x1`, `y1`, `x2`, `y2` directly instead of `strokes_json`).
-     */
     fun parseSingleObject(obj: JsonObject): NormalizedStrokeSpec? {
         val tool = parseTool(obj["tool"]?.jsonPrimitive?.contentOrNull ?: obj["kind"]?.jsonPrimitive?.contentOrNull)
-        val defaultColor = if (tool == AnnotationTool.HIGHLIGHTER) 0xFFFBBF24.toInt() else AnnotationPalette.PRESET_COLORS[0]
+        val defaultColor = if (tool == AnnotationTool.HIGHLIGHTER) 0xFFFACC15.toInt() else AnnotationPalette.PRESET_COLORS[1]
         val color = parseColor(obj["color"]?.jsonPrimitive?.contentOrNull, fallback = defaultColor)
         val brushDp = AnnotationPalette.clampBrushDp(
             (obj["brush_dp"]?.jsonPrimitive?.doubleOrNull
                 ?: obj["width"]?.jsonPrimitive?.doubleOrNull
-                ?: if (tool == AnnotationTool.HIGHLIGHTER) 8.0 else 5.5).toFloat()
+                ?: tool.defaultWidthDp().toDouble()).toFloat()
         )
+        val opacity = AnnotationPalette.clampOpacity(
+            (obj["opacity"]?.jsonPrimitive?.doubleOrNull ?: tool.defaultOpacity().toDouble()).toFloat()
+        )
+        val compTag = obj["component"]?.jsonPrimitive?.contentOrNull.orEmpty()
 
         val points = ArrayList<Pair<Float, Float>>()
         val ptsEl = obj["points"]
@@ -257,12 +257,9 @@ object ScreenAnnotationBridge {
             val (px, py) = points[0]
             points.add(px to py)
         }
-        return NormalizedStrokeSpec(tool, color, brushDp, points)
+        return NormalizedStrokeSpec(tool, color, brushDp, points, opacity, compTag)
     }
 
-    /**
-     * Parses `draw_on_screen` tool arguments supporting both `strokes_json` and flat single-shape args.
-     */
     fun parseDrawToolArgs(args: JsonObject): AnnotationCommand.DrawBatch? {
         val clearFirst = args["clear_first"]?.jsonPrimitive?.booleanOrNull == true
         val rawJson = args["strokes_json"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()

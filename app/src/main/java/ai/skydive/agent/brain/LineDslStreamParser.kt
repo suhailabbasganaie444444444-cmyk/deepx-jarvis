@@ -26,6 +26,7 @@ sealed class JarvisDslCommand {
     data class WaitMs(val ms: Long) : JarvisDslCommand()
     data class WaitText(val text: String) : JarvisDslCommand()
     data class DrawInk(val kind: String, val x1000: Int, val y1000: Int, val label: String) : JarvisDslCommand()
+    data class Sketch(val jsonPayload: String) : JarvisDslCommand()
     data object ShowNumbers : JarvisDslCommand()
     data object ClearInk : JarvisDslCommand()
     data class HoloHud(val jsonPayload: String) : JarvisDslCommand()
@@ -264,7 +265,7 @@ class LineDslStreamParser {
         private val KNOWN_VERBS = setOf(
             "SAY", "OPEN", "TAP", "TAP_TEXT", "TAP_NORM", "CLICK",
             "TYPE", "WRITE", "SCROLL", "WAIT", "SLEEP", "WAIT_TEXT",
-            "DRAW", "POINT", "SHOW_NUMBERS", "CLEAR_INK", "READ_SCREEN",
+            "DRAW", "POINT", "SKETCH", "SHOW_NUMBERS", "CLEAR_INK", "READ_SCREEN",
             "HOLO_HUD", "HOLO_CALLOUT", "HOLO_CLEAR",
             "TORCH", "VOLUME", "BRIGHTNESS", "CLOSE", "HOME", "BACK",
             "RECENTS", "SCREENSHOT", "LOCK", "YOUTUBE", "SEARCH",
@@ -422,6 +423,10 @@ class LineDslStreamParser {
             }
             "SHOW_NUMBERS" -> JarvisDslCommand.ShowNumbers
             "CLEAR_INK" -> JarvisDslCommand.ClearInk
+            "SKETCH" -> {
+                val trimmedRest = rest.trim()
+                if (trimmedRest.isNotEmpty()) JarvisDslCommand.Sketch(trimmedRest) else null
+            }
             "HOLO_HUD" -> {
                 val trimmedRest = rest.trim()
                 if (trimmedRest.isEmpty()) return null

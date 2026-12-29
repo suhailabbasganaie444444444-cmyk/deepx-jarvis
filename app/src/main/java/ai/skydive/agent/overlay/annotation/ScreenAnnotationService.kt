@@ -70,6 +70,7 @@ class ScreenAnnotationService : Service() {
         private const val ACTION_TOGGLE_DRAW = "ai.skydive.agent.annotation.TOGGLE_DRAW"
         private const val ACTION_CLEAR = "ai.skydive.agent.annotation.CLEAR"
         private const val ACTION_STOP = "ai.skydive.agent.annotation.STOP"
+        const val EXTRA_INITIAL_DRAW_MODE = "initial_draw_mode"
         private const val DRAG_SLOP_PX = 12f
         private const val LONG_PRESS_MS = 450L
 
@@ -79,11 +80,12 @@ class ScreenAnnotationService : Service() {
         private val _drawingEnabled = MutableStateFlow(false)
         val drawingEnabled: StateFlow<Boolean> = _drawingEnabled.asStateFlow()
 
-        fun start(context: Context): Boolean {
+        fun start(context: Context, initialDrawMode: Boolean = true): Boolean {
             if (!BuildConfig.ENABLE_SCREEN_CONTROL) return false
             if (!Settings.canDrawOverlays(context)) return false
             val appCtx = context.applicationContext
             val intent = Intent(appCtx, ScreenAnnotationService::class.java)
+                .putExtra(EXTRA_INITIAL_DRAW_MODE, initialDrawMode)
             return runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     appCtx.startForegroundService(intent)
@@ -109,7 +111,7 @@ class ScreenAnnotationService : Service() {
                 stop(context)
                 false
             } else {
-                start(context)
+                start(context, initialDrawMode = true)
             }
         }
     }
@@ -132,6 +134,8 @@ class ScreenAnnotationService : Service() {
     private var capturingShot = false
 
     private var toastJob: Job? = null
+    private var bridgeJob: Job? = null
+    private var aiDrawJob: Job? = null
     private var snapAnimator: ValueAnimator? = null
     private var longPressRunnable: Runnable? = null
 
@@ -181,8 +185,16 @@ class ScreenAnnotationService : Service() {
             return START_NOT_STICKY
         }
 
+        val requestedDrawMode = intent?.getBooleanExtra(EXTRA_INITIAL_DRAW_MODE, true) ?: true
         if (!layersAttached) {
+            drawActive = requestedDrawMode
+            panelExpanded = requestedDrawMode
             attachLayersSafely()
+        } else if (intent?.hasExtra(EXTRA_INITIAL_DRAW_MODE) == true) {
+            if (requestedDrawMode) {
+                setPanelExpanded(true)
+                setDrawMode(true)
+            }
         } else {
             setPanelExpanded(true)
             setDrawMode(true)
@@ -428,7 +440,133 @@ class ScreenAnnotationService : Service() {
         syncToolbarState()
         syncCanvasWindowFlags()
         refreshNotification()
-        showStatus("Draw ON · Tap bubble to minimize")
+        ScreenAnnotationBridge.setServiceListening(true)
+        bridgeJob?.cancel()
+        bridgeJob = scope.launch {
+            val initialPending = ScreenAnnotationBridge.drainPending()
+            for (cmd in initialPending) {
+                executeBridgeCommand(cmd)
+            }
+            ScreenAnnotationBridge.commands.collect { cmd ->
+                executeBridgeCommand(cmd)
+            }
+        }
+        showStatus(if (drawActive) "Draw ON · Tap bubble to minimize" else "Ready · Tap bubble for tools")
+    }
+
+    private fun executeBridgeCommand(cmd: AnnotationCommand) {
+        when (cmd) {
+            is AnnotationCommand.DrawBatch -> playAnimatedBatch(cmd)
+            AnnotationCommand.Undo -> {
+                if (canvasView?.undo() == true) showStatus("Undone")
+            }
+            AnnotationCommand.Redo -> {
+                if (canvasView?.redo() == true) showStatus("Redone")
+            }
+            AnnotationCommand.Clear -> {
+                aiDrawJob?.cancel()
+                aiDrawJob = null
+                canvasView?.setExternalPreview(null)
+                handleClearAll()
+            }
+            is AnnotationCommand.SetDrawMode -> {
+                setDrawMode(cmd.enabled)
+                if (cmd.enabled) setPanelExpanded(true)
+            }
+            AnnotationCommand.ExportPng -> handleExportTransparentPng()
+            AnnotationCommand.SaveAnnotatedScreenshot -> handleSaveAnnotatedScreenshot()
+            AnnotationCommand.Close -> stopSelf()
+        }
+    }
+
+    private fun playAnimatedBatch(batch: AnnotationCommand.DrawBatch) {
+        val cv = canvasView ?: return
+        aiDrawJob?.cancel()
+        aiDrawJob = scope.launch {
+            if (batch.clearFirst) {
+                cv.clearAll()
+            }
+            // Ensure the full-screen canvas layer is visible even in pass-through mode
+            // while live animated ink is being sketched!
+            cv.visibility = View.VISIBLE
+            canvasParams?.let { cp ->
+                cp.alpha = if (drawActive) 1f else maxPassiveOpacity
+                if (cv.isAttachedToWindow) runCatching { windowManager?.updateViewLayout(cv, cp) }
+            }
+
+            var waited = 0
+            while ((cv.width <= 0 || cv.height <= 0) && waited < 20) {
+                delay(16L)
+                waited++
+            }
+            val (fallbackW, fallbackH) = SkydiveAccessibilityService.screenSize(this@ScreenAnnotationService)
+            val refW = if (cv.width > 0) cv.width else fallbackW
+            val refH = if (cv.height > 0) cv.height else fallbackH
+
+            var drawnCount = 0
+            for (spec in batch.strokes) {
+                if (spec.normalizedPoints.isEmpty()) continue
+                if (batch.animate && !spec.tool.isEraser && spec.normalizedPoints.size >= 2) {
+                    if (spec.tool.isShape) {
+                        val s = spec.normalizedPoints.first()
+                        val e = spec.normalizedPoints.last()
+                        val sx = (s.first.coerceIn(0f, 1000f) / 1000f) * refW
+                        val sy = (s.second.coerceIn(0f, 1000f) / 1000f) * refH
+                        val ex = (e.first.coerceIn(0f, 1000f) / 1000f) * refW
+                        val ey = (e.second.coerceIn(0f, 1000f) / 1000f) * refH
+                        val steps = 10
+                        for (step in 1..steps) {
+                            val rawT = step / steps.toFloat()
+                            val t = 1f - (1f - rawT) * (1f - rawT) // ease-out
+                            val curX = sx + (ex - sx) * t
+                            val curY = sy + (ey - sy) * t
+                            cv.setExternalPreview(
+                                cv.buildPixelStroke(
+                                    spec = spec,
+                                    refWidth = refW,
+                                    refHeight = refH,
+                                    pointsOverride = listOf(StrokePoint(sx, sy), StrokePoint(curX, curY))
+                                )
+                            )
+                            delay(16L)
+                        }
+                    } else {
+                        val totalPts = spec.normalizedPoints.size
+                        val stepCount = minOf(totalPts, 14).coerceAtLeast(2)
+                        for (step in 1..stepCount) {
+                            val take = ((totalPts * step) / stepCount).coerceIn(1, totalPts)
+                            val partial = spec.normalizedPoints.take(take).map { (nx, ny) ->
+                                StrokePoint(
+                                    x = (nx.coerceIn(0f, 1000f) / 1000f) * refW,
+                                    y = (ny.coerceIn(0f, 1000f) / 1000f) * refH
+                                )
+                            }
+                            cv.setExternalPreview(
+                                cv.buildPixelStroke(
+                                    spec = spec,
+                                    refWidth = refW,
+                                    refHeight = refH,
+                                    pointsOverride = partial
+                                )
+                            )
+                            delay(18L)
+                        }
+                    }
+                }
+                if (cv.commitProgrammaticStroke(spec, refW, refH)) {
+                    drawnCount++
+                }
+                if (batch.animate && batch.strokes.size > 1) {
+                    delay(45L)
+                }
+            }
+            cv.setExternalPreview(null)
+            syncCanvasWindowFlags()
+            syncToolbarState()
+            if (drawnCount > 0) {
+                showStatus("Jarvis drew $drawnCount stroke${if (drawnCount == 1) "" else "s"}")
+            }
+        }
     }
 
     private fun setDrawMode(enabled: Boolean) {
@@ -667,6 +805,11 @@ class ScreenAnnotationService : Service() {
     }
 
     private fun detachLayersSafely() {
+        ScreenAnnotationBridge.setServiceListening(false)
+        bridgeJob?.cancel()
+        bridgeJob = null
+        aiDrawJob?.cancel()
+        aiDrawJob = null
         toastJob?.cancel()
         toastJob = null
         snapAnimator?.cancel()

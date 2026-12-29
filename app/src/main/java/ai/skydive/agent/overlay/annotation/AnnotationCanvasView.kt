@@ -120,6 +120,80 @@ class AnnotationCanvasView(
         return true
     }
 
+    /** Displays an animated in-progress AI/programmatic stroke without mutating undo history yet. */
+    fun setExternalPreview(stroke: AnnotationStroke?) {
+        activeStrokePreview = stroke
+        invalidate()
+    }
+
+    /**
+     * Converts a normalized (0..1000) stroke spec into view pixels and commits it cleanly
+     * into the document history and reusable backing bitmap.
+     */
+    fun commitProgrammaticStroke(
+        spec: NormalizedStrokeSpec,
+        refWidth: Int = width,
+        refHeight: Int = height
+    ): Boolean {
+        val w = refWidth.coerceAtLeast(1)
+        val h = refHeight.coerceAtLeast(1)
+        if (spec.normalizedPoints.isEmpty()) return false
+        ensureBackingBitmap(w, h, forceRebuild = false)
+        val pxPoints = spec.normalizedPoints.map { (nx, ny) ->
+            StrokePoint(
+                x = (nx.coerceIn(0f, 1000f) / 1000f) * w.toFloat(),
+                y = (ny.coerceIn(0f, 1000f) / 1000f) * h.toFloat(),
+                pressure = 1.0f,
+                isStylus = false
+            )
+        }
+        val stroke = AnnotationStroke(
+            id = document.allocateId(),
+            tool = spec.tool,
+            colorArgb = spec.colorArgb,
+            strokeWidthPx = dpToPx(AnnotationPalette.clampBrushDp(spec.brushDp)),
+            points = pxPoints,
+            sourceWidth = w,
+            sourceHeight = h
+        )
+        document.addStroke(stroke)
+        val bc = backingCanvas
+        if (bc != null) {
+            renderer.drawStroke(bc, stroke, backingWidth, backingHeight)
+        } else {
+            ensureBackingBitmap(w, h, forceRebuild = true)
+        }
+        activeStrokePreview = null
+        invalidate()
+        onDocumentChanged?.invoke()
+        return true
+    }
+
+    fun buildPixelStroke(
+        spec: NormalizedStrokeSpec,
+        refWidth: Int = width,
+        refHeight: Int = height,
+        pointsOverride: List<StrokePoint>? = null
+    ): AnnotationStroke {
+        val w = refWidth.coerceAtLeast(1)
+        val h = refHeight.coerceAtLeast(1)
+        val pts = pointsOverride ?: spec.normalizedPoints.map { (nx, ny) ->
+            StrokePoint(
+                x = (nx.coerceIn(0f, 1000f) / 1000f) * w.toFloat(),
+                y = (ny.coerceIn(0f, 1000f) / 1000f) * h.toFloat()
+            )
+        }
+        return AnnotationStroke(
+            id = 0L,
+            tool = spec.tool,
+            colorArgb = spec.colorArgb,
+            strokeWidthPx = dpToPx(AnnotationPalette.clampBrushDp(spec.brushDp)),
+            points = pts,
+            sourceWidth = w,
+            sourceHeight = h
+        )
+    }
+
     fun handleConfigurationChanged() {
         cancelActiveStroke()
         if (width > 0 && height > 0) {

@@ -40,27 +40,32 @@ jobs:
 
       - name: Stage APK and checksum
         run: |
-          cp app/build/outputs/apk/sideload/release/deepx-sideload-release.apk DeepX-Jarvis-v4.6.3-annotation.apk
-          ls -lh DeepX-Jarvis-v4.6.3-annotation.apk
-          sha256sum DeepX-Jarvis-v4.6.3-annotation.apk | tee DeepX-Jarvis-v4.6.3-annotation.apk.sha256
+          cp app/build/outputs/apk/sideload/release/deepx-sideload-release.apk DeepX-Jarvis-v4.6.4-ai-draw.apk
+          ls -lh DeepX-Jarvis-v4.6.4-ai-draw.apk
+          sha256sum DeepX-Jarvis-v4.6.4-ai-draw.apk | tee DeepX-Jarvis-v4.6.4-ai-draw.apk.sha256
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          SHA=$(awk '{print $1}' DeepX-Jarvis-v4.6.3-annotation.apk.sha256)
-          TAG="v4.6.3-annotation"
+          SHA=$(awk '{print $1}' DeepX-Jarvis-v4.6.4-ai-draw.apk.sha256)
+          TAG="v4.6.4-ai-draw"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" DeepX-Jarvis-v4.6.3-annotation.apk DeepX-Jarvis-v4.6.3-annotation.apk.sha256 --clobber
+            gh release upload "$TAG" DeepX-Jarvis-v4.6.4-ai-draw.apk DeepX-Jarvis-v4.6.4-ai-draw.apk.sha256 --clobber
           else
-            gh release create "$TAG" DeepX-Jarvis-v4.6.3-annotation.apk DeepX-Jarvis-v4.6.3-annotation.apk.sha256 \
+            gh release create "$TAG" DeepX-Jarvis-v4.6.4-ai-draw.apk DeepX-Jarvis-v4.6.4-ai-draw.apk.sha256 \
               --target "$GITHUB_SHA" \
-              --title "DeepX Jarvis v4.6.3 + System-Wide Screen Annotation" \
+              --title "DeepX Jarvis v4.6.4 — Gemini Live Screen Drawing" \
               --notes "Built & verified via GitHub Actions from \`feature/screen-annotation\`.
 
-          - **Package:** \`ai.skydive.agent\` (\`versionCode = 70\`, Android 8.0–16 / API 26–36)
+          - **Package:** \`ai.skydive.agent\` (\`versionCode = 71\`, Android 8.0–16 / API 26–36)
           - **Flavor:** \`sideload\` (16 KB page-size aligned, signed with debug cert v2)
           - **SHA-256:** \`$SHA\`
 
-          Uninstall any existing copy signed with a different debug key once before installing this test build."
+          ### What's New in v4.6.4
+          - Added \`draw_on_screen\` and \`control_screen_drawing\` Gemini Live tools so Gemini can physically sketch, circle, underline, box, highlight, and draw arrows directly on top of any Android app (animated stroke-by-stroke!).
+          - Added \`SKETCH\` Line-DSL verb for chat mode too.
+          - Auto-opens the Screen Annotation overlay in pass-through mode so you can keep interacting with apps underneath (and tap **DRAW ON** anytime to draw with your finger/stylus).
+
+          Uninstall any previous debug-signed test copy once before installing."
           fi

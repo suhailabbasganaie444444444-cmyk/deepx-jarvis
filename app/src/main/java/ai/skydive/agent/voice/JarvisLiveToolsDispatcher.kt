@@ -481,6 +481,38 @@ class JarvisLiveToolsDispatcher(
                 )
             )
         )
+        if (ai.skydive.agent.BuildConfig.ENABLE_SCREEN_CONTROL) {
+            add(
+                fnDecl(
+                    name = "draw_on_screen",
+                    description = "Physically draw ink strokes, shapes, highlights, arrows, circles, or freehand sketches directly on top of the user's Android screen over ANY app. Auto-opens the Screen Annotation overlay in pass-through mode so the user can keep interacting with apps underneath. Coordinates are normalized 0..1000 ([0,0]=top-left, [1000,1000]=bottom-right). ALWAYS call this when asked to draw, sketch, doodle, circle, box, highlight, underline, or point with an arrow—NEVER say you cannot physically draw on screen!",
+                    props = mapOf(
+                        "strokes_json" to prop("STRING", "JSON array of strokes for multi-stroke drawings (star, heart, smiley, house, diagram, circling UI): [{\"tool\":\"pen|highlighter|pencil|eraser|line|arrow|rectangle|circle\",\"color\":\"#38BDF8|red|yellow|green|blue|pink|purple|white|black\",\"brush_dp\":6,\"points\":[[x,y],...]}] with x,y in 0..1000. Shapes take 2 points [[x1,y1],[x2,y2]]."),
+                        "tool" to prop("STRING", "Optional single tool: pen, highlighter, pencil, eraser, line, arrow, rectangle, or circle"),
+                        "color" to prop("STRING", "Optional color hex '#EF4444' or name (cyan, red, yellow, green, blue, orange, purple, pink, white, black)"),
+                        "brush_dp" to prop("NUMBER", "Optional stroke thickness 2..32 (default 6)"),
+                        "x1" to prop("NUMBER", "Optional start X (0..1000) for a single shape/line/arrow"),
+                        "y1" to prop("NUMBER", "Optional start Y (0..1000) for a single shape/line/arrow"),
+                        "x2" to prop("NUMBER", "Optional end X (0..1000) for a single shape/line/arrow"),
+                        "y2" to prop("NUMBER", "Optional end Y (0..1000) for a single shape/line/arrow"),
+                        "cx" to prop("NUMBER", "Optional center X (0..1000) shorthand for a circle"),
+                        "cy" to prop("NUMBER", "Optional center Y (0..1000) shorthand for a circle"),
+                        "r" to prop("NUMBER", "Optional radius (0..500) shorthand for a circle"),
+                        "clear_first" to prop("BOOLEAN", "true to clear previous ink before drawing")
+                    )
+                )
+            )
+            add(
+                fnDecl(
+                    name = "control_screen_drawing",
+                    description = "Control the Screen Annotation drawing overlay: open, close, clear, undo, redo, draw_on (let user draw with finger), tap_thru (touches pass to apps underneath), save_png (export transparent PNG), or save_screenshot (save annotated screenshot).",
+                    props = mapOf(
+                        "action" to prop("STRING", "open, close, clear, undo, redo, draw_on, tap_thru, save_png, or save_screenshot")
+                    ),
+                    required = listOf("action")
+                )
+            )
+        }
 
         // --- 2. Full Android Phone Agent Tools (when PhoneAgentBackend is attached) ---
         if (backend != null) {
@@ -678,7 +710,9 @@ class JarvisLiveToolsDispatcher(
             ai.skydive.agent.automation.PlaybackControl.stopNow()
             return buildJsonObject { put("ok", true); put("status", "stopped") }
         }
-        if (StandaloneTools.blocked() && name !in setOf("close_holo_hud", "show_visual_lesson", "step_visual_lesson", "request_visual_explanation_media", "attach_visual_lesson_media", "automation_status", "search_realtime_web",
+        val safeAnnotationControl = name == "control_screen_drawing" &&
+            args.str("action").lowercase() in setOf("clear", "close", "undo", "redo", "tap_thru")
+        if (StandaloneTools.blocked() && !safeAnnotationControl && name !in setOf("close_holo_hud", "show_visual_lesson", "step_visual_lesson", "request_visual_explanation_media", "attach_visual_lesson_media", "automation_status", "search_realtime_web",
                 "recall_memory", "search_past_chats", "get_device_state")) return controlBlocked()
         if (ai.skydive.agent.core.JarvisPolicy.protected(context, SkydiveAccessibilityService.foregroundPackage()))
             return errorObj("Private app active. Return home first.")
@@ -686,6 +720,83 @@ class JarvisLiveToolsDispatcher(
         var ok = true
         val output = try {
             when (name) {
+                "draw_on_screen" -> {
+                    val batch = ai.skydive.agent.overlay.annotation.ScreenAnnotationBridge.parseDrawToolArgs(args)
+                    if (batch == null) {
+                        ok = false
+                        errorObj(
+                            "Provide valid coordinates (0..1000) in strokes_json or x1/y1/x2/y2 (or cx/cy/r for a circle).",
+                            "invalid_drawing_args"
+                        )
+                    } else {
+                        val (dispatched, openedNow, err) = ai.skydive.agent.overlay.annotation.ScreenAnnotationBridge.dispatch(
+                            context,
+                            batch,
+                            autoStartOverlay = true
+                        )
+                        if (!dispatched) {
+                            ok = false
+                            errorObj(err ?: "Could not draw on screen.", "overlay_unavailable")
+                        } else {
+                            buildJsonObject {
+                                put("ok", true)
+                                put("status", "drawn_on_screen")
+                                put("strokes_added", batch.strokes.size)
+                                put("overlay_started", openedNow)
+                                put("pass_through_hint", "Touches pass through to the app underneath until the user taps DRAW ON.")
+                            }
+                        }
+                    }
+                }
+
+                "control_screen_drawing" -> {
+                    val action = args.str("action").lowercase().replace('-', '_').replace(' ', '_')
+                    val bridge = ai.skydive.agent.overlay.annotation.ScreenAnnotationBridge
+                    val cmdResult: Triple<Boolean, Boolean, String?> = when (action) {
+                        "open", "start", "show" -> {
+                            val started = ai.skydive.agent.overlay.annotation.ScreenAnnotationService.start(
+                                context, initialDrawMode = true
+                            )
+                            Triple(started, started, if (started) null else "Allow Display over other apps first.")
+                        }
+                        "close", "stop", "hide" -> bridge.dispatch(
+                            context, ai.skydive.agent.overlay.annotation.AnnotationCommand.Close, autoStartOverlay = false
+                        )
+                        "clear", "clear_all", "erase_all" -> bridge.dispatch(
+                            context, ai.skydive.agent.overlay.annotation.AnnotationCommand.Clear, autoStartOverlay = false
+                        )
+                        "undo" -> bridge.dispatch(
+                            context, ai.skydive.agent.overlay.annotation.AnnotationCommand.Undo, autoStartOverlay = false
+                        )
+                        "redo" -> bridge.dispatch(
+                            context, ai.skydive.agent.overlay.annotation.AnnotationCommand.Redo, autoStartOverlay = false
+                        )
+                        "draw_on", "enable_draw" -> bridge.dispatch(
+                            context, ai.skydive.agent.overlay.annotation.AnnotationCommand.SetDrawMode(true), autoStartOverlay = true
+                        )
+                        "tap_thru", "tap_through", "pause_draw", "draw_off" -> bridge.dispatch(
+                            context, ai.skydive.agent.overlay.annotation.AnnotationCommand.SetDrawMode(false), autoStartOverlay = false
+                        )
+                        "save_png", "export_png" -> bridge.dispatch(
+                            context, ai.skydive.agent.overlay.annotation.AnnotationCommand.ExportPng, autoStartOverlay = false
+                        )
+                        "save_screenshot", "screenshot", "shot" -> bridge.dispatch(
+                            context, ai.skydive.agent.overlay.annotation.AnnotationCommand.SaveAnnotatedScreenshot, autoStartOverlay = false
+                        )
+                        else -> Triple(false, false, "Unknown drawing action '$action'.")
+                    }
+                    if (!cmdResult.first) {
+                        ok = false
+                        errorObj(cmdResult.third ?: "Drawing action failed.", "drawing_control_failed")
+                    } else {
+                        buildJsonObject {
+                            put("ok", true)
+                            put("status", "ok")
+                            put("action", action)
+                        }
+                    }
+                }
+
                 "research_and_project_holo_hud" -> {
                     if (!holoOverlay.canShowOverlay()) {
                         ok = false

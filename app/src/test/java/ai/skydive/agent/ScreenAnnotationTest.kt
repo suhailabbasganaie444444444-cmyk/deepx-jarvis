@@ -248,4 +248,90 @@ class ScreenAnnotationTest {
         // Without overlay permission in Robolectric default state, start() safely returns false
         assertFalse(ScreenAnnotationService.start(context))
     }
+
+    @Test
+    fun annotationBridgeParsesStrokesJsonNamedColorsAndShapes() {
+        val bridge = ai.skydive.agent.overlay.annotation.ScreenAnnotationBridge
+        assertEquals(0xFFEF4444.toInt(), bridge.parseColor("red"))
+        assertEquals(0xFF38BDF8.toInt(), bridge.parseColor("#38BDF8"))
+        assertEquals(0xFFFF0000.toInt(), bridge.parseColor("#F00"))
+        assertEquals(AnnotationTool.HIGHLIGHTER, bridge.parseTool("highlight"))
+        assertEquals(AnnotationTool.ARROW, bridge.parseTool("pointer"))
+        assertEquals(AnnotationTool.RECTANGLE, bridge.parseTool("box"))
+        assertEquals(AnnotationTool.CIRCLE, bridge.parseTool("ring"))
+
+        val raw = """
+            [
+              {"tool":"circle","color":"red","brush_dp":6,"cx":500,"cy":500,"r":120},
+              {"tool":"arrow","color":"#38BDF8","x1":100,"y1":200,"x2":450,"y2":480},
+              {"tool":"pen","color":"yellow","points":[[100,100],[200,150],[300,100]]}
+            ]
+        """.trimIndent()
+        val parsed = bridge.parseStrokesJson(raw)
+        assertEquals(3, parsed.size)
+        assertEquals(AnnotationTool.CIRCLE, parsed[0].tool)
+        assertEquals(380f to 380f, parsed[0].normalizedPoints[0])
+        assertEquals(620f to 620f, parsed[0].normalizedPoints[1])
+        assertEquals(AnnotationTool.ARROW, parsed[1].tool)
+        assertEquals(AnnotationTool.PEN, parsed[2].tool)
+        assertEquals(3, parsed[2].normalizedPoints.size)
+
+        // Flat single-shape tool args work too
+        val flatArgs = kotlinx.serialization.json.buildJsonObject {
+            put("tool", kotlinx.serialization.json.JsonPrimitive("arrow"))
+            put("color", kotlinx.serialization.json.JsonPrimitive("green"))
+            put("x1", kotlinx.serialization.json.JsonPrimitive(100))
+            put("y1", kotlinx.serialization.json.JsonPrimitive(100))
+            put("x2", kotlinx.serialization.json.JsonPrimitive(800))
+            put("y2", kotlinx.serialization.json.JsonPrimitive(800))
+            put("clear_first", kotlinx.serialization.json.JsonPrimitive(true))
+        }
+        val batch = bridge.parseDrawToolArgs(flatArgs)
+        assertNotNull(batch)
+        assertTrue(batch!!.clearFirst)
+        assertEquals(1, batch.strokes.size)
+        assertEquals(AnnotationTool.ARROW, batch.strokes[0].tool)
+    }
+
+    @Test
+    fun canvasCommitsProgrammaticNormalizedStrokesAndExposesGeminiToolsByFlavor() {
+        val doc = AnnotationDocument()
+        val view = AnnotationCanvasView(context, doc)
+        view.layout(0, 0, 400, 800)
+        val spec = ai.skydive.agent.overlay.annotation.NormalizedStrokeSpec(
+            tool = AnnotationTool.CIRCLE,
+            colorArgb = Color.RED,
+            brushDp = 6f,
+            normalizedPoints = listOf(250f to 250f, 750f to 750f)
+        )
+        assertTrue(view.commitProgrammaticStroke(spec, 400, 800))
+        assertEquals(1, doc.strokeCount)
+        val stroke = doc.snapshotStrokes().first()
+        assertEquals(100f, stroke.points[0].x, 0.01f)
+        assertEquals(200f, stroke.points[0].y, 0.01f)
+        assertEquals(300f, stroke.points[1].x, 0.01f)
+        assertEquals(600f, stroke.points[1].y, 0.01f)
+        view.release()
+
+        // Line-DSL SKETCH parser
+        val cmds = ai.skydive.agent.brain.LineDslStreamParser().let { parser ->
+            parser.feedChunk("""SKETCH [{"tool":"line","color":"red","x1":0,"y1":0,"x2":500,"y2":500}]""" + "\n")
+        }
+        assertTrue(cmds.any { it is ai.skydive.agent.brain.JarvisDslCommand.Sketch })
+
+        // Gemini Live declarations & system prompt strictly respect flavor flag
+        val db = ai.skydive.agent.core.JarvisBrainMemoryDb.getInstance(context)
+        val dispatcher = ai.skydive.agent.voice.JarvisLiveToolsDispatcher(context, db)
+        val declared = dispatcher.buildFunctionDeclarations().map {
+            it.toString()
+        }
+        val hasDraw = declared.any { it.contains("\"name\":\"draw_on_screen\"") }
+        val hasControl = declared.any { it.contains("\"name\":\"control_screen_drawing\"") }
+        assertEquals(BuildConfig.ENABLE_SCREEN_CONTROL, hasDraw)
+        assertEquals(BuildConfig.ENABLE_SCREEN_CONTROL, hasControl)
+
+        val prompt = db.buildCompanionSystemInstruction(userName = "Tester", hasPhoneTools = true)
+        assertEquals(BuildConfig.ENABLE_SCREEN_CONTROL, prompt.contains("draw_on_screen"))
+        ai.skydive.agent.core.JarvisBrainMemoryDb.resetInstanceForTest()
+    }
 }

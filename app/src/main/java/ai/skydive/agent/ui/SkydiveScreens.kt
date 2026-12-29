@@ -4237,6 +4237,43 @@ fun ConnectedHomeScreen(
                     }
                     Text("Show", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                val annotationRunning by ai.skydive.agent.overlay.annotation.ScreenAnnotationService.running.collectAsState()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                        .pressBounce {
+                            if (!android.provider.Settings.canDrawOverlays(context)) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Allow Display over other apps to use Screen Draw",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                                ai.skydive.agent.permissions.PermissionChecker.openOverlaySettings(context)
+                            } else {
+                                ai.skydive.agent.overlay.annotation.ScreenAnnotationService.toggle(context)
+                            }
+                        },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Screen Annotation & Drawing", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Floating glass toolbar to draw, highlight, add shapes & save PNGs over any app",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = if (annotationRunning) "Stop" else "Start",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 }
 
                     }
@@ -4284,7 +4321,7 @@ fun ConnectedHomeScreen(
                                 PermissionCard(
                                     icon = Icons.Rounded.Layers,
                                     title = "Display Over Other Apps",
-                                    description = "Floating Deepx robot, live captions & Float call button",
+                                    description = "Floating Deepx robot, Screen Drawing toolbar, live captions & Float call button",
                                     granted = permissions.floatingHelper,
                                     onClick = onRequestPermissionOverlay
                                 )

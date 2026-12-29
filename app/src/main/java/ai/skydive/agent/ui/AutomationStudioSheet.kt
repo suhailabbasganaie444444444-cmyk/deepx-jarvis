@@ -721,6 +721,22 @@ fun AutomationStudioSheet(
                                 Text("Read Alerts")
                             }
                         }
+                        OutlinedButton(
+                            onClick = {
+                                if (!Settings.canDrawOverlays(context)) {
+                                    toast("Grant Display over other apps to draw over apps")
+                                    PermissionChecker.openOverlaySettings(context)
+                                } else {
+                                    val started = ai.skydive.agent.overlay.annotation.ScreenAnnotationService.toggle(context)
+                                    toast(if (started) "Screen Draw toolbar opened" else "Screen Draw closed")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.TouchApp, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Screen Draw & Annotation Overlay")
+                        }
 
                         if (notifList.isNotEmpty()) {
                             notifList.forEach { n ->

@@ -57,6 +57,16 @@
         </service>
 
         <service
+            android:name=".overlay.annotation.ScreenAnnotationService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-initiated system-wide screen annotation and drawing toolbar overlay over other apps" />
+        </service>
+
+        <service
             android:name=".accessibility.SkydiveAccessibilityService"
             android:exported="false"
             android:label="@string/accessibility_service_label"

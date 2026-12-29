@@ -1087,6 +1087,129 @@ class SkydiveAccessibilityService : AccessibilityService() {
         return result.get()?.takeIf { safeCaptureTarget() == target }
     }
 
+    /**
+     * User-initiated screen capture strictly for compositing annotations over the active app window.
+     * Respects Keyguard, interactive state, focused password inputs, `JarvisPolicy.protected(...)`
+     * across visible windows, and Android's `ERROR_TAKE_SCREENSHOT_SECURE_WINDOW` without bypassing
+     * any secure-screen protections.
+     * Returns `(bitmap, errorCode)` where errorCode `0` = success, `-2` = blocked/protected screen.
+     */
+    fun captureBitmapForAnnotation(): Pair<Bitmap?, Int> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null to -1
+        if (Looper.myLooper() == Looper.getMainLooper()) return null to -1
+        val target = runCatching {
+            val km = getSystemService(android.app.KeyguardManager::class.java)
+            val pm = getSystemService(android.os.PowerManager::class.java)
+            if (km.isDeviceLocked || !pm.isInteractive) return@runCatching null
+            val root = activeWindowRoot() ?: return@runCatching null
+            try {
+                val pkg = root.packageName?.toString().orEmpty()
+                if (pkg.isBlank() || JarvisPolicy.protected(this, pkg)) return@runCatching null
+                val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                try { if (focus?.isPassword == true) return@runCatching null }
+                finally { focus?.let { recycleSafely(it) } }
+                val windowId = root.windowId
+                if (windowId < 0) return@runCatching null
+                val blocked = windows.any { win ->
+                    if (win.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) return@any false
+                    val other = win.root ?: return@any false
+                    try {
+                        JarvisPolicy.protected(this, other.packageName?.toString().orEmpty())
+                    } finally { recycleSafely(other) }
+                }
+                if (blocked) null else CaptureTarget(pkg, windowId)
+            } finally { recycleSafely(root) }
+        }.getOrNull() ?: return null to -2
+
+        val deadline = SystemClock.elapsedRealtime() + 1_200L
+        while (true) {
+            val now = SystemClock.elapsedRealtime()
+            if (!shotBusy.get() && now >= nextCaptureAt) break
+            if (now >= deadline) return null to ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
+            try { Thread.sleep((nextCaptureAt - now).coerceIn(20L, 100L)) }
+            catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return null to -1
+            }
+        }
+        if (!shotBusy.compareAndSet(false, true)) return null to ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
+        nextCaptureAt = SystemClock.elapsedRealtime() + shotIntervalMs
+
+        val latch = CountDownLatch(1)
+        val timedOut = AtomicBoolean(false)
+        val outBitmap = AtomicReference<Bitmap?>(null)
+        val outErr = java.util.concurrent.atomic.AtomicInteger(0)
+
+        val timeout = Runnable {
+            if (timedOut.compareAndSet(false, true)) {
+                shotBusy.set(false)
+                outErr.compareAndSet(0, -1)
+                latch.countDown()
+            }
+        }
+        fun complete() {
+            mainHandler.removeCallbacks(timeout)
+            if (timedOut.compareAndSet(false, true)) {
+                shotBusy.set(false)
+                latch.countDown()
+            }
+        }
+        mainHandler.postDelayed(timeout, 2_500L)
+
+        val callback = object : TakeScreenshotCallback {
+            override fun onSuccess(screenshot: ScreenshotResult) {
+                val buffer = screenshot.hardwareBuffer
+                var hardware: Bitmap? = null
+                try {
+                    if (timedOut.get()) return
+                    hardware = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace) ?: return
+                    val soft = hardware.copy(Bitmap.Config.ARGB_8888, false)
+                    if (soft != null) {
+                        outBitmap.set(soft)
+                    } else {
+                        outErr.set(-1)
+                    }
+                } catch (_: Exception) {
+                    outErr.set(-1)
+                } finally {
+                    hardware?.recycle()
+                    buffer.close()
+                    complete()
+                }
+            }
+
+            override fun onFailure(errorCode: Int) {
+                if (!timedOut.get()) {
+                    outErr.set(errorCode)
+                    if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                        shotIntervalMs = (shotIntervalMs + 150L).coerceAtMost(1_100L)
+                        nextCaptureAt = SystemClock.elapsedRealtime() + shotIntervalMs
+                    }
+                }
+                complete()
+            }
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(target.windowId, screenshotExecutor, callback)
+            else takeScreenshot(Display.DEFAULT_DISPLAY, screenshotExecutor, callback)
+        } catch (_: Exception) {
+            outErr.set(-1)
+            complete()
+        }
+        try {
+            if (!latch.await(2_500L, TimeUnit.MILLISECONDS)) {
+                timeout.run()
+                return null to -1
+            }
+        } catch (_: InterruptedException) {
+            timeout.run()
+            Thread.currentThread().interrupt()
+            return null to -1
+        }
+        val bmp = outBitmap.get()
+        return if (bmp != null) bmp to 0 else null to outErr.get().let { if (it == 0) -1 else it }
+    }
+
     override fun onInterrupt() {
         bumpEpoch("accessibility_interrupt", isUserTakeover = true)
     }

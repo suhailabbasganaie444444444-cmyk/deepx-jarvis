@@ -592,19 +592,37 @@ class OverlayService : Service() {
                 }
             }
 
+        val drawChip = makeActionChip("Draw", "#38BDF8") {
+            val started = ai.skydive.agent.overlay.annotation.ScreenAnnotationService.toggle(applicationContext)
+            showFloatingToast(if (started) "Screen Draw ready" else "Screen Draw closed")
+        }.apply {
+            setPadding(dpToPx(6.5f).toInt(), dpToPx(6f).toInt(), dpToPx(6.5f).toInt(), dpToPx(6f).toInt())
+        }
         val talkChip = makeActionChip("Voice", "#9CCDEA") {
             if (!McpState.toggleVoiceFromOverlay()) {
                 onQuickAskClicked()
             }
+        }.apply {
+            setPadding(dpToPx(6.5f).toInt(), dpToPx(6f).toInt(), dpToPx(6.5f).toInt(), dpToPx(6f).toInt())
         }
         val markChip = makeActionChip("↗ Mark", "#78E7FF") {
             ScreenMarker.start(this@OverlayService, scope, ::showFloatingToast)
+        }.apply {
+            setPadding(dpToPx(6.5f).toInt(), dpToPx(6f).toInt(), dpToPx(6.5f).toInt(), dpToPx(6f).toInt())
         }
-        val ocrChip = makeActionChip("OCR", "#DFE6ED") { onQuickOcrClicked() }
-        val skipChip = makeActionChip("Skip", "#DFE6ED") { onQuickSkipClicked() }
-        val torchChip = makeActionChip("Torch", "#DFE6ED") { onQuickTorchClicked() }
+        val ocrChip = makeActionChip("OCR", "#DFE6ED") { onQuickOcrClicked() }.apply {
+            setPadding(dpToPx(6.5f).toInt(), dpToPx(6f).toInt(), dpToPx(6.5f).toInt(), dpToPx(6f).toInt())
+        }
+        val skipChip = makeActionChip("Skip", "#DFE6ED") { onQuickSkipClicked() }.apply {
+            setPadding(dpToPx(6.5f).toInt(), dpToPx(6f).toInt(), dpToPx(6.5f).toInt(), dpToPx(6f).toInt())
+        }
+        val torchChip = makeActionChip("Torch", "#DFE6ED") { onQuickTorchClicked() }.apply {
+            setPadding(dpToPx(6.5f).toInt(), dpToPx(6f).toInt(), dpToPx(6.5f).toInt(), dpToPx(6f).toInt())
+        }
 
         val topRow = makeRow().apply {
+            addView(drawChip)
+            addView(makeDivider())
             addView(markChip)
             addView(makeDivider())
             addView(talkChip)

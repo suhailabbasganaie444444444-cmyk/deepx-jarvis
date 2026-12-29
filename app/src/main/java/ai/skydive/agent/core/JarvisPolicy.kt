@@ -131,6 +131,7 @@ object JarvisPolicy {
             }
             ai.skydive.agent.education.VisualLessonState.dismiss()
             ai.skydive.agent.overlay.OverlayService.stop(app)
+            ai.skydive.agent.overlay.annotation.ScreenAnnotationService.stop(app)
             runCatching { ai.skydive.agent.accessibility.SkydiveAccessibilityService.instance?.setDormant(true) }
             ai.skydive.agent.vision.LiveScreenMemoryEngine.clearForSleep()
             ai.skydive.agent.brain.VisualKnowledge.stopBackground()
